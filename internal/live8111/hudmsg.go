@@ -151,12 +151,33 @@ func splitVictimCraft(raw string) (victim, craft string) {
 
 type parsedHudDamage struct {
 	Kind      string // sam_kill_air | sam_intercept | sam_destroyed
+	Component string // radar | launcher | cover | ""
 	Sam       samSystemSpec
 	Actor     string
 	Target    string
 	Victim    string
 	Craft     string
 	RawKiller string
+}
+
+// classifyDestroyedSamComponent classifies a destroyed SAM target line into
+// "radar", "launcher", or "cover".
+func classifyDestroyedSamComponent(target string, spec samSystemSpec) string {
+	if !spec.IsLong {
+		return "cover"
+	}
+	low := strings.ToLower(strings.TrimSpace(target))
+	for _, tok := range []string{"radar", "fcs", "arabel", "trk", "search", "30n6", "64n6", "9s36", "m901", "command", "control"} {
+		if strings.Contains(low, tok) {
+			return "radar"
+		}
+	}
+	for _, tok := range []string{"launcher", "telar", "tel", "m903", "5p85"} {
+		if strings.Contains(low, tok) {
+			return "launcher"
+		}
+	}
+	return "radar"
 }
 
 // ParseHudDamageLine parses a single War Thunder /hudmsg damage message string.
@@ -199,10 +220,11 @@ func ParseHudDamageLine(msg string) (parsedHudDamage, bool) {
 		target := strings.TrimSpace(clean[idx+len(" destroyed "):])
 		if sam, ok := matchSamSystem(target); ok {
 			return parsedHudDamage{
-				Kind:   "sam_destroyed",
-				Sam:    sam,
-				Actor:  actor,
-				Target: target,
+				Kind:      "sam_destroyed",
+				Component: classifyDestroyedSamComponent(target, sam),
+				Sam:       sam,
+				Actor:     actor,
+				Target:    target,
 			}, true
 		}
 	}
@@ -374,6 +396,346 @@ func samSiteMatchesSpec(s model.SamSite, spec samSystemSpec) bool {
 		}
 	}
 	return false
+}
+
+// enemyGroundBlipTracker monitors spotted enemy AA/radar blips across 250ms ticks
+// to attribute destroyed SAM components directly to the site whose blip vanished.
+type trackedEnemyGroundBlip struct {
+	xKm, zKm   float64
+	missTicks  int
+	lastSeenAt time.Time
+}
+
+type vanishedEnemyGroundBlip struct {
+	xKm, zKm   float64
+	vanishedAt time.Time
+	used       bool
+}
+
+type enemyGroundBlipTracker struct {
+	active   []trackedEnemyGroundBlip
+	vanished []vanishedEnemyGroundBlip
+}
+
+func (et *enemyGroundBlipTracker) reset() {
+	et.active = nil
+	et.vanished = nil
+}
+
+func isEnemySamBlip(o model.LiveObj) bool {
+	if o.Side != "enemy" {
+		return false
+	}
+	return o.Category == "aa" || o.Category == "radar"
+}
+
+func (et *enemyGroundBlipTracker) Update(objs []model.LiveObj, now time.Time) {
+	type curPos struct {
+		xKm, zKm float64
+		matched  bool
+	}
+	var current []curPos
+	for _, o := range objs {
+		if !isEnemySamBlip(o) || (o.XKm == 0 && o.ZKm == 0) {
+			continue
+		}
+		current = append(current, curPos{xKm: o.XKm, zKm: o.ZKm})
+	}
+
+	var nextActive []trackedEnemyGroundBlip
+	for _, prev := range et.active {
+		bestIdx := -1
+		bestDist := 0.6 // Ground SAM units stay anchored on pads (tight 600m match radius)
+		for i := range current {
+			if current[i].matched {
+				continue
+			}
+			d := math.Hypot(current[i].xKm-prev.xKm, current[i].zKm-prev.zKm)
+			if d < bestDist {
+				bestDist = d
+				bestIdx = i
+			}
+		}
+		if bestIdx >= 0 {
+			current[bestIdx].matched = true
+			nextActive = append(nextActive, trackedEnemyGroundBlip{
+				xKm:        current[bestIdx].xKm,
+				zKm:        current[bestIdx].zKm,
+				missTicks:  0,
+				lastSeenAt: now,
+			})
+		} else {
+			prev.missTicks++
+			if prev.missTicks >= 2 {
+				et.vanished = append(et.vanished, vanishedEnemyGroundBlip{
+					xKm:        prev.xKm,
+					zKm:        prev.zKm,
+					vanishedAt: prev.lastSeenAt,
+				})
+			} else {
+				nextActive = append(nextActive, prev)
+			}
+		}
+	}
+
+	for _, c := range current {
+		if !c.matched {
+			nextActive = append(nextActive, trackedEnemyGroundBlip{
+				xKm:        c.xKm,
+				zKm:        c.zKm,
+				missTicks:  0,
+				lastSeenAt: now,
+			})
+		}
+	}
+	et.active = nextActive
+
+	kept := et.vanished[:0]
+	for _, v := range et.vanished {
+		if !v.used && now.Sub(v.vanishedAt) <= 6*time.Second {
+			kept = append(kept, v)
+		}
+	}
+	et.vanished = kept
+}
+
+func (et *enemyGroundBlipTracker) consumeNearestVanishedForSam(bundle *model.NEMapBundle, enemyTeam int, spec samSystemSpec, now time.Time) (site model.SamSite, ok bool) {
+	if bundle == nil {
+		return model.SamSite{}, false
+	}
+	bestIdx := -1
+	bestDist := 1.25
+	var bestSite model.SamSite
+	for i := range et.vanished {
+		v := &et.vanished[i]
+		if v.used || now.Sub(v.vanishedAt) > 6*time.Second {
+			continue
+		}
+		s, _, distKm, matched := findNearestMatchingSamSite(bundle, enemyTeam, spec, v.xKm, v.zKm)
+		if matched && distKm <= bestDist {
+			bestDist = distKm
+			bestIdx = i
+			bestSite = s
+		}
+	}
+	if bestIdx < 0 {
+		return model.SamSite{}, false
+	}
+	et.vanished[bestIdx].used = true
+	return bestSite, true
+}
+
+type samDamageRec struct {
+	radarsKilled    int
+	launchersKilled int
+	coverKilled     int
+	lastActiveSec   int
+	lastEvent       string
+	confidence      string
+	revivedAtSec    int
+}
+
+type sysKillRec struct {
+	radarsKilled    int
+	launchersKilled int
+	coverKilled     int
+}
+
+func countSiteComponents(s model.SamSite) (radars, launchers, cover int) {
+	for _, sub := range s.Subs {
+		switch strings.ToUpper(strings.TrimSpace(sub.Role)) {
+		case "T", "S":
+			radars++
+		case "L":
+			launchers++
+		case "C":
+			cover++
+		}
+	}
+	if radars == 0 {
+		radars = 1
+	}
+	if cover == 0 && s.CoverCount > 0 {
+		cover = s.CoverCount
+	}
+	return radars, launchers, cover
+}
+
+func isSamSiteSpottedLive(s model.SamSite, objs []model.LiveObj) bool {
+	for _, o := range objs {
+		if !isEnemySamBlip(o) {
+			continue
+		}
+		if math.Hypot(o.XKm-s.XKm, o.ZKm-s.ZKm) <= 0.95 {
+			return true
+		}
+		for _, sub := range s.Subs {
+			ux := s.XKm + sub.DxM/1000.0
+			uz := s.ZKm + sub.DzM/1000.0
+			if math.Hypot(o.XKm-ux, o.ZKm-uz) <= 0.35 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func buildSamStatuses(
+	bundle *model.NEMapBundle,
+	enemyTeam int,
+	objs []model.LiveObj,
+	hotSams map[string]model.LiveHotSam,
+	samDamage map[string]*samDamageRec,
+) map[string]model.LiveSamStatus {
+	if bundle == nil || (enemyTeam != 1 && enemyTeam != 2) {
+		return nil
+	}
+	out := make(map[string]model.LiveSamStatus, len(bundle.SAMs))
+	for _, s := range bundle.SAMs {
+		if s.Team != enemyTeam {
+			continue
+		}
+		radTot, telTot, covTot := countSiteComponents(s)
+		dmg := samDamage[s.Key]
+		hot, hasHot := hotSams[s.Key]
+		spotted := isSamSiteSpottedLive(s, objs)
+
+		st := model.LiveSamStatus{
+			SiteKey:        s.Key,
+			SiteLabel:      s.Label,
+			System:         s.System,
+			Grid:           formatSamGrid(s),
+			XKm:            round4(s.XKm),
+			ZKm:            round4(s.ZKm),
+			RadarsTotal:    radTot,
+			LaunchersTotal: telTot,
+			CoverTotal:     covTot,
+			SpottedLive:    spotted,
+		}
+		if dmg != nil {
+			st.RadarsKilled = dmg.radarsKilled
+			st.LaunchersKilled = dmg.launchersKilled
+			st.CoverKilled = dmg.coverKilled
+			st.LastActiveSec = dmg.lastActiveSec
+			st.LastEvent = dmg.lastEvent
+			st.Confidence = dmg.confidence
+		}
+		if hasHot {
+			st.Kills = hot.Kills
+			st.Intercepts = hot.Intercepts
+			if hot.LastTimeSec > st.LastActiveSec {
+				st.LastActiveSec = hot.LastTimeSec
+			}
+			if st.Confidence == "" {
+				st.Confidence = hot.Confidence
+			}
+		}
+
+		// Determine canonical liveness status
+		switch {
+		case st.RadarsTotal > 0 && st.RadarsKilled >= st.RadarsTotal && (dmg == nil || dmg.revivedAtSec == 0 || dmg.revivedAtSec < dmg.lastActiveSec):
+			st.Status = "dead"
+		case st.Kills > 0 || st.Intercepts > 0:
+			st.Status = "hot"
+		case st.RadarsKilled > 0 || st.LaunchersKilled > 0 || st.CoverKilled > 0:
+			st.Status = "degraded"
+		case spotted:
+			st.Status = "alive"
+		default:
+			st.Status = "unknown"
+		}
+		if st.Confidence == "" && spotted {
+			st.Confidence = "high"
+		}
+		out[s.Key] = st
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func formatSamGrid(s model.SamSite) string {
+	if s.Grid == "" {
+		return ""
+	}
+	if s.Keypad > 0 {
+		return fmt.Sprintf("%s-KP%d", s.Grid, s.Keypad)
+	}
+	return s.Grid
+}
+
+func buildSamSystemSummary(
+	statuses map[string]model.LiveSamStatus,
+	sysKills map[string]*sysKillRec,
+) []model.LiveSamSystemSummary {
+	if len(statuses) == 0 && len(sysKills) == 0 {
+		return nil
+	}
+	bySys := map[string]*model.LiveSamSystemSummary{}
+	order := make([]string, 0, 6)
+	ensure := func(name string) *model.LiveSamSystemSummary {
+		if name == "" {
+			name = "SAM"
+		}
+		if cur, ok := bySys[name]; ok {
+			return cur
+		}
+		entry := &model.LiveSamSystemSummary{System: name}
+		bySys[name] = entry
+		order = append(order, name)
+		return entry
+	}
+
+	// Deterministic site counts + attributed kills
+	for _, st := range statuses {
+		entry := ensure(st.System)
+		entry.SitesTotal++
+		switch st.Status {
+		case "hot":
+			entry.HotCount++
+		case "alive":
+			entry.AliveCount++
+		case "degraded":
+			entry.DegradedCount++
+		case "dead":
+			entry.DeadCount++
+		}
+		entry.RadarsKilled += st.RadarsKilled
+		entry.LaunchersKilled += st.LaunchersKilled
+		entry.CoverKilled += st.CoverKilled
+	}
+
+	// Merge global /hudmsg attrition (including unattributed & backfill kills)
+	for sysName, rec := range sysKills {
+		if rec == nil {
+			continue
+		}
+		entry := ensure(sysName)
+		if rec.radarsKilled > entry.RadarsKilled {
+			entry.RadarsKilled = rec.radarsKilled
+		}
+		if rec.launchersKilled > entry.LaunchersKilled {
+			entry.LaunchersKilled = rec.launchersKilled
+		}
+		if rec.coverKilled > entry.CoverKilled {
+			entry.CoverKilled = rec.coverKilled
+		}
+	}
+
+	out := make([]model.LiveSamSystemSummary, 0, len(order))
+	for _, name := range order {
+		out = append(out, *bySys[name])
+	}
+	// Stable sort by SitesTotal desc, then name asc
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].SitesTotal > out[i].SitesTotal || (out[j].SitesTotal == out[i].SitesTotal && out[j].System < out[i].System) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
 }
 
 func findNearestMatchingSamSite(bundle *model.NEMapBundle, enemyTeam int, spec samSystemSpec, xKm, zKm float64) (site model.SamSite, secondDistKm, distKm float64, ok bool) {

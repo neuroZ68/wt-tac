@@ -842,6 +842,7 @@ type LiveHudEvent struct {
 	ID        int    `json:"id"`
 	TimeSec   int    `json:"timeSec"`
 	Kind      string `json:"kind"` // sam_kill_air | sam_destroyed | sam_intercept
+	Component string `json:"component,omitempty"` // radar | launcher | cover
 	Actor     string `json:"actor,omitempty"`
 	Target    string `json:"target,omitempty"`
 	System    string `json:"system,omitempty"`
@@ -850,36 +851,74 @@ type LiveHudEvent struct {
 	Msg       string `json:"msg"`
 }
 
+// LiveSamStatus tracks real-time liveness and component attrition for one enemy SAM battery.
+type LiveSamStatus struct {
+	SiteKey         string  `json:"siteKey"`
+	SiteLabel       string  `json:"siteLabel"`
+	System          string  `json:"system"`
+	Grid            string  `json:"grid"`
+	XKm             float64 `json:"xKm"`
+	ZKm             float64 `json:"zKm"`
+	Status          string  `json:"status"` // hot | alive | degraded | dead | unknown
+	RadarsTotal     int     `json:"radarsTotal"`
+	RadarsKilled    int     `json:"radarsKilled"`
+	LaunchersTotal  int     `json:"launchersTotal"`
+	LaunchersKilled int     `json:"launchersKilled"`
+	CoverTotal      int     `json:"coverTotal"`
+	CoverKilled     int     `json:"coverKilled"`
+	Kills           int     `json:"kills"`
+	Intercepts      int     `json:"intercepts"`
+	SpottedLive     bool    `json:"spottedLive"`
+	LastActiveSec   int     `json:"lastActiveSec,omitempty"`
+	LastEvent       string  `json:"lastEvent,omitempty"`
+	Confidence      string  `json:"confidence,omitempty"` // high | medium | low
+}
+
+// LiveSamSystemSummary aggregates team-wide attrition per SAM system class (including unattributed kills).
+type LiveSamSystemSummary struct {
+	System          string `json:"system"`
+	SitesTotal      int    `json:"sitesTotal"`
+	HotCount        int    `json:"hotCount"`
+	AliveCount      int    `json:"aliveCount"`
+	DegradedCount   int    `json:"degradedCount"`
+	DeadCount       int    `json:"deadCount"`
+	RadarsKilled    int    `json:"radarsKilled"`
+	LaunchersKilled int    `json:"launchersKilled"`
+	CoverKilled     int    `json:"coverKilled"`
+}
+
 type LiveState struct {
-	Connected       bool                  `json:"connected"`
-	InMatch         bool                  `json:"inMatch"`
-	MapMinKm        float64               `json:"mapMinKm"`
-	MapMaxKm        float64               `json:"mapMaxKm"`
-	MapSpanKm       float64               `json:"mapSpanKm"`
-	DetectedID      string                `json:"detectedMapId,omitempty"`
-	DetectedMirror  bool                  `json:"detectedMirror,omitempty"`
-	DetectedMyTeam  int                   `json:"detectedMyTeam,omitempty"`
-	DetectedMapName string                `json:"detectedMapName,omitempty"`
-	DetectedMode    string                `json:"detectedMode,omitempty"` // nuclear_escalation | live_wt
-	MatchSignature  string                `json:"matchSignature,omitempty"`
-	PlayerCraft     string                `json:"playerCraft,omitempty"`
-	EnemyCounts     map[string]int        `json:"enemyCounts,omitempty"`
-	NearestBandit   *LiveBanditBRA        `json:"nearestBandit,omitempty"`
-	SPI             *LiveSPI              `json:"spi,omitempty"`
-	HotSams         map[string]LiveHotSam `json:"hotSams,omitempty"`
-	LiveDeaths      []LiveSamDeath        `json:"liveDeaths,omitempty"`
-	HudFeed         []LiveHudEvent        `json:"hudFeed,omitempty"`
-	PlayerXKm       float64               `json:"playerXKm"`
-	PlayerZKm       float64               `json:"playerZKm"`
-	AltM            float64               `json:"altM"`
-	IASKmh          float64               `json:"iasKmh"`
-	TASKmh          float64               `json:"tasKmh"`
-	Mach            float64               `json:"mach"`
-	HeadingDeg      float64               `json:"headingDeg"`
-	ClimbMs         float64               `json:"climbMs"`
-	FuelKg          float64               `json:"fuelKg"`
-	Objects         []LiveObj             `json:"objects"`
-	UpdatedAt       int64                 `json:"updatedAt"`
+	Connected        bool                     `json:"connected"`
+	InMatch          bool                     `json:"inMatch"`
+	MapMinKm         float64                  `json:"mapMinKm"`
+	MapMaxKm         float64                  `json:"mapMaxKm"`
+	MapSpanKm        float64                  `json:"mapSpanKm"`
+	DetectedID       string                   `json:"detectedMapId,omitempty"`
+	DetectedMirror   bool                     `json:"detectedMirror,omitempty"`
+	DetectedMyTeam   int                      `json:"detectedMyTeam,omitempty"`
+	DetectedMapName  string                   `json:"detectedMapName,omitempty"`
+	DetectedMode     string                   `json:"detectedMode,omitempty"` // nuclear_escalation | live_wt
+	MatchSignature   string                   `json:"matchSignature,omitempty"`
+	PlayerCraft      string                   `json:"playerCraft,omitempty"`
+	EnemyCounts      map[string]int           `json:"enemyCounts,omitempty"`
+	NearestBandit    *LiveBanditBRA           `json:"nearestBandit,omitempty"`
+	SPI              *LiveSPI                 `json:"spi,omitempty"`
+	HotSams          map[string]LiveHotSam    `json:"hotSams,omitempty"`
+	SamStatuses      map[string]LiveSamStatus `json:"samStatuses,omitempty"`
+	SamSystemSummary []LiveSamSystemSummary   `json:"samSystemSummary,omitempty"`
+	LiveDeaths       []LiveSamDeath           `json:"liveDeaths,omitempty"`
+	HudFeed          []LiveHudEvent           `json:"hudFeed,omitempty"`
+	PlayerXKm        float64                  `json:"playerXKm"`
+	PlayerZKm        float64                  `json:"playerZKm"`
+	AltM             float64                  `json:"altM"`
+	IASKmh           float64                  `json:"iasKmh"`
+	TASKmh           float64                  `json:"tasKmh"`
+	Mach             float64                  `json:"mach"`
+	HeadingDeg       float64                  `json:"headingDeg"`
+	ClimbMs          float64                  `json:"climbMs"`
+	FuelKg           float64                  `json:"fuelKg"`
+	Objects          []LiveObj                `json:"objects"`
+	UpdatedAt        int64                    `json:"updatedAt"`
 }
 
 // Agentic Dynamic UI & Custom Layer Primitives (Controlled Live via MCP!)

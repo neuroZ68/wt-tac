@@ -12,6 +12,7 @@ import type {
   MissionType,
   NEMapBundle,
   PendingAIReplay,
+  PoiGuideState,
   ReplayControlState,
   ReplayMeta,
   ThemeType,
@@ -21,6 +22,7 @@ import type {
   UnitSpec,
   WSMessage,
 } from '../types';
+import { buildPoiSubTargets, recommendOrdnanceForCraft } from '../utils/ordnanceSplash';
 
 const DEFAULT_UI_STATE: UIState = {
   version: 0,
@@ -150,6 +152,9 @@ interface TacStore {
   drawerOpen: boolean;
   hoveredTargetKey: string | null;
   lastMcpPulseAt: number;
+  poiGuide: PoiGuideState | null;
+  lastPoiWeaponId: string | null;
+  samBoardOpen: boolean;
 
   // Lifecycle
   init: () => Promise<void>;
@@ -173,6 +178,7 @@ interface TacStore {
   setMap: (mapId: string, mirror?: boolean, myTeam?: number) => void;
   toggleLayer: (key: keyof LayerToggles, value?: boolean | number | string) => void;
   setCamera: (cx: number, cz: number, zoom: number, followPlayerId?: number) => void;
+  setCameraLocal: (cx: number, cz: number, zoom: number) => void;
   toggleKilled: (key: string) => void;
   selectAirfield: (afId: string) => void;
   selectTarget: (targetKey: string) => void;
@@ -196,6 +202,15 @@ interface TacStore {
   setInspectorTab: (tab: 'inspect' | 'ai' | 'layers' | 'specs') => void;
   setDrawerOpen: (open: boolean) => void;
   setHoveredTargetKey: (key: string | null) => void;
+  startPoiGuide: (siteKey: string, initialSubId?: string) => void;
+  stopPoiGuide: () => void;
+  setPoiGuideSub: (subId: string) => void;
+  completeAndAdvancePoiSub: (orderedSubIds: string[]) => void;
+  setPoiGuideWeapon: (weaponId: string, customRadiusM?: number) => void;
+  setPoiGuideAutoZoom: (on: boolean) => void;
+  setPoiGuideAudioTone: (on: boolean) => void;
+  setPoiGuideSimSpi: (pos: { xKm: number; zKm: number } | null | undefined) => void;
+  setSamBoardOpen: (open: boolean) => void;
   addToast: (toast: Omit<ToastItem, 'id' | 'ts'>) => void;
   dismissToast: (id: string) => void;
 }
@@ -260,6 +275,9 @@ export const useTacStore = create<TacStore>((set, get) => ({
   drawerOpen: true,
   hoveredTargetKey: null,
   lastMcpPulseAt: 0,
+  poiGuide: null,
+  lastPoiWeaponId: null,
+  samBoardOpen: false,
 
   init: async () => {
     if (initialized) return;
@@ -347,10 +365,13 @@ export const useTacStore = create<TacStore>((set, get) => ({
             const mcpUpdated =
               next.mcpLog.length !== prev.mcpLog.length ||
               (next.mcpLog[0]?.ts && next.mcpLog[0]?.ts !== prev.mcpLog[0]?.ts);
-            set((state) => ({
-              ui: next,
-              lastMcpPulseAt: mcpUpdated ? Date.now() : state.lastMcpPulseAt,
-            }));
+            set((state) => {
+              const keepLocalCam = Boolean(state.poiGuide?.active && state.poiGuide.autoZoom);
+              return {
+                ui: keepLocalCam ? { ...next, camera: state.ui.camera } : next,
+                lastMcpPulseAt: mcpUpdated ? Date.now() : state.lastMcpPulseAt,
+              };
+            });
 
             if (next.mapId !== prev.mapId || next.mirror !== prev.mirror) {
               void get().fetchMapBundle(next.mapId, next.mirror);
@@ -729,6 +750,15 @@ export const useTacStore = create<TacStore>((set, get) => ({
     }, 180);
   },
 
+  setCameraLocal: (cx: number, cz: number, zoom: number) => {
+    set((s) => ({
+      ui: {
+        ...s.ui,
+        camera: { ...s.ui.camera, cx, cz, zoom },
+      },
+    }));
+  },
+
   toggleKilled: (key: string) => {
     const prev = get().ui.killedIds;
     const exists = prev.includes(key);
@@ -1041,6 +1071,98 @@ export const useTacStore = create<TacStore>((set, get) => ({
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
   setDrawerOpen: (open) => set({ drawerOpen: open }),
   setHoveredTargetKey: (key) => set({ hoveredTargetKey: key }),
+
+  startPoiGuide: (siteKey: string, initialSubId?: string) => {
+    const state = get();
+    const { ui, mapBundles, live, aircraftCatalog, lastPoiWeaponId } = state;
+    const bundle =
+      mapBundles[`${ui.mapId}:${ui.mirror ? 'mirror' : 'std'}`] ??
+      mapBundles[`${ui.mapId}:std`];
+    const site = bundle?.sams?.find((s) => s.key === siteKey);
+    const ordered = site ? buildPoiSubTargets(site) : [];
+    const firstSubId = initialSubId ?? ordered[0]?.id ?? `${siteKey}:pad:0`;
+    const rec = recommendOrdnanceForCraft(live.playerCraft, aircraftCatalog);
+    const weaponId = lastPoiWeaponId || rec.defaultId;
+
+    if (ui.layers.liveFollowPlayer) {
+      get().toggleLayer('liveFollowPlayer', false);
+    }
+    if (ui.activeView !== 'tactical') {
+      get().setView('tactical');
+    }
+    get().selectTarget(siteKey);
+    set({
+      poiGuide: {
+        active: true,
+        siteKey,
+        activeSubId: firstSubId,
+        completedSubIds: [],
+        weaponId,
+        autoZoom: true,
+        audioTone: true,
+        simSpi: undefined,
+      },
+    });
+  },
+
+  stopPoiGuide: () => set({ poiGuide: null }),
+
+  setPoiGuideSub: (subId: string) => {
+    set((s) =>
+      s.poiGuide
+        ? { poiGuide: { ...s.poiGuide, activeSubId: subId, autoZoom: true } }
+        : s,
+    );
+  },
+
+  completeAndAdvancePoiSub: (orderedSubIds: string[]) => {
+    set((s) => {
+      if (!s.poiGuide) return s;
+      const done = s.poiGuide.completedSubIds.includes(s.poiGuide.activeSubId)
+        ? s.poiGuide.completedSubIds
+        : [...s.poiGuide.completedSubIds, s.poiGuide.activeSubId];
+      const curIdx = orderedSubIds.indexOf(s.poiGuide.activeSubId);
+      let nextSubId = s.poiGuide.activeSubId;
+      for (let step = 1; step <= orderedSubIds.length; step++) {
+        const cand = orderedSubIds[(Math.max(curIdx, 0) + step) % orderedSubIds.length];
+        if (!done.includes(cand)) {
+          nextSubId = cand;
+          break;
+        }
+      }
+      return {
+        poiGuide: {
+          ...s.poiGuide,
+          completedSubIds: done,
+          activeSubId: nextSubId,
+          autoZoom: true,
+        },
+      };
+    });
+  },
+
+  setPoiGuideWeapon: (weaponId: string, customRadiusM?: number) => {
+    set((s) => ({
+      lastPoiWeaponId: weaponId,
+      poiGuide: s.poiGuide
+        ? { ...s.poiGuide, weaponId, customRadiusM }
+        : null,
+    }));
+  },
+
+  setPoiGuideAutoZoom: (on: boolean) => {
+    set((s) => (s.poiGuide ? { poiGuide: { ...s.poiGuide, autoZoom: on } } : s));
+  },
+
+  setPoiGuideAudioTone: (on: boolean) => {
+    set((s) => (s.poiGuide ? { poiGuide: { ...s.poiGuide, audioTone: on } } : s));
+  },
+
+  setPoiGuideSimSpi: (pos) => {
+    set((s) => (s.poiGuide ? { poiGuide: { ...s.poiGuide, simSpi: pos } } : s));
+  },
+
+  setSamBoardOpen: (open: boolean) => set({ samBoardOpen: open }),
 
   addToast: (toast) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

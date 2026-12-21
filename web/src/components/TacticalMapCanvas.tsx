@@ -9,13 +9,24 @@ import {
   PanelRightOpen,
   RotateCcw,
   Ruler,
+  ShieldAlert,
+  Target,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
 import type { AirfieldSite, LiveObj, MapProbeResponse, NEMapBundle, SamSite } from '../types';
+import { PoiGuideHUD } from './PoiGuideHUD';
+import { SamStatusBoard } from './SamStatusBoard';
 import { renderCustomLayers, type CanvasHitItem } from '../utils/customLayers';
+import {
+  buildPoiSubTargets,
+  computeProgressivePoiCamera,
+  formatNudge,
+  getOrdnanceProfile,
+  playKillSolutionTone,
+} from '../utils/ordnanceSplash';
 import {
   classifyLiveObj,
   drawLiveRunway,
@@ -208,8 +219,11 @@ export const TacticalMapCanvas: React.FC = () => {
   const rulerCoords = useTacStore((s) => s.rulerCoords);
   const drawerOpen = useTacStore((s) => s.drawerOpen);
   const hoveredTargetKey = useTacStore((s) => s.hoveredTargetKey);
+  const poiGuide = useTacStore((s) => s.poiGuide);
+  const samBoardOpen = useTacStore((s) => s.samBoardOpen);
 
   const setCamera = useTacStore((s) => s.setCamera);
+  const setCameraLocal = useTacStore((s) => s.setCameraLocal);
   const setMap = useTacStore((s) => s.setMap);
   const toggleLayer = useTacStore((s) => s.toggleLayer);
   const toggleKilled = useTacStore((s) => s.toggleKilled);
@@ -221,6 +235,13 @@ export const TacticalMapCanvas: React.FC = () => {
   const setDrawerOpen = useTacStore((s) => s.setDrawerOpen);
   const setInspectorTab = useTacStore((s) => s.setInspectorTab);
   const setHoveredTargetKey = useTacStore((s) => s.setHoveredTargetKey);
+  const startPoiGuide = useTacStore((s) => s.startPoiGuide);
+  const stopPoiGuide = useTacStore((s) => s.stopPoiGuide);
+  const setPoiGuideSub = useTacStore((s) => s.setPoiGuideSub);
+  const completeAndAdvancePoiSub = useTacStore((s) => s.completeAndAdvancePoiSub);
+  const setPoiGuideAutoZoom = useTacStore((s) => s.setPoiGuideAutoZoom);
+  const setPoiGuideSimSpi = useTacStore((s) => s.setPoiGuideSimSpi);
+  const setSamBoardOpen = useTacStore((s) => s.setSamBoardOpen);
   const probeMapPhysics = useTacStore((s) => s.probeMapPhysics);
   const setReplayControl = useTacStore((s) => s.setReplayControl);
   const setView = useTacStore((s) => s.setView);
@@ -268,6 +289,68 @@ export const TacticalMapCanvas: React.FC = () => {
   const rulerProbeTimerRef = useRef<number | null>(null);
   const enemyTrailsRef = useRef<{ x: number; z: number; pts: [number, number][]; seenAt: number }[]>([]);
   const lastLiveSigRef = useRef<string>('');
+  const wasInKillZoneRef = useRef<{ key: string; inZone: boolean }>({ key: '', inZone: false });
+  const lastHudKillToastIdRef = useRef<number>(0);
+
+  // Derived Precision POI Guidance context
+  const guidedSamSite = useMemo<SamSite | null>(() => {
+    if (!poiGuide?.active || !bundle?.sams) return null;
+    return bundle.sams.find((s) => s.key === poiGuide.siteKey) ?? null;
+  }, [poiGuide?.active, poiGuide?.siteKey, bundle?.sams]);
+
+  const guidedSubTargets = useMemo(
+    () => (guidedSamSite ? buildPoiSubTargets(guidedSamSite) : []),
+    [guidedSamSite],
+  );
+
+  const activePoiSub = useMemo(() => {
+    if (!guidedSubTargets.length) return null;
+    return guidedSubTargets.find((st) => st.id === poiGuide?.activeSubId) ?? guidedSubTargets[0];
+  }, [guidedSubTargets, poiGuide?.activeSubId]);
+
+  const activePoiWeapon = useMemo(() => getOrdnanceProfile(poiGuide?.weaponId), [poiGuide?.weaponId]);
+  const activePoiLethalM =
+    poiGuide?.customRadiusM && poiGuide.customRadiusM > 0
+      ? poiGuide.customRadiusM
+      : activePoiWeapon.lethalM;
+
+  const activeSpiPos = useMemo<{ xKm: number; zKm: number; isSim: boolean } | null>(() => {
+    if (!poiGuide?.active) return null;
+    if (live.inMatch && live.spi) {
+      return { xKm: live.spi.xKm, zKm: live.spi.zKm, isSim: false };
+    }
+    if (poiGuide.simSpi) {
+      return { xKm: poiGuide.simSpi.xKm, zKm: poiGuide.simSpi.zKm, isSim: true };
+    }
+    return null;
+  }, [poiGuide?.active, poiGuide?.simSpi, live.inMatch, live.spi]);
+
+  const samCountsSummary = useMemo(() => {
+    const enemySams = (bundle?.sams ?? []).filter((s) => s.team !== ui.myTeam);
+    let hot = 0;
+    let alive = 0;
+    let dead = 0;
+    const kSet = new Set(ui.killedIds);
+    for (const s of enemySams) {
+      const st = live.inMatch ? live.samStatuses?.[s.key] : undefined;
+      if (kSet.has(s.key) || st?.status === 'dead') dead++;
+      else if (st?.status === 'hot') hot++;
+      else if (st?.status === 'alive' || st?.status === 'degraded') alive++;
+    }
+    return { total: enemySams.length, hot, alive, dead };
+  }, [bundle?.sams, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses]);
+
+  const nextAliveSam = useMemo<SamSite | null>(() => {
+    if (!bundle?.sams || !guidedSamSite) return null;
+    const kSet = new Set(ui.killedIds);
+    return (
+      bundle.sams.find((s) => {
+        if (s.team === ui.myTeam || s.key === guidedSamSite.key) return false;
+        const st = live.inMatch ? live.samStatuses?.[s.key] : undefined;
+        return !kSet.has(s.key) && st?.status !== 'dead';
+      }) ?? null
+    );
+  }, [bundle?.sams, guidedSamSite, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses]);
 
   const [size, setSize] = useState({ w: 900, h: 700 });
   const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio || 1, 3));
@@ -279,13 +362,93 @@ export const TacticalMapCanvas: React.FC = () => {
   const [legendOpen, setLegendOpen] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
 
-  // Smooth Follow-Ownship camera when liveFollowPlayer is ON
+  // Smooth Follow-Ownship camera when liveFollowPlayer is ON (paused during POI Guidance)
   useEffect(() => {
-    if (!live.inMatch || !ui.layers.liveFollowPlayer) return;
+    if (!live.inMatch || !ui.layers.liveFollowPlayer || poiGuide?.active) return;
     if (!Number.isFinite(live.playerXKm) || !Number.isFinite(live.playerZKm)) return;
     if (live.playerXKm === 0 && live.playerZKm === 0) return;
     setCamera(live.playerXKm, live.playerZKm, Math.max(1.5, ui.camera.zoom));
-  }, [live.inMatch, live.playerXKm, live.playerZKm, ui.layers.liveFollowPlayer]);
+  }, [live.inMatch, live.playerXKm, live.playerZKm, ui.layers.liveFollowPlayer, poiGuide?.active]);
+
+  // Smooth Progressive Auto-Zoom Director for Precision POI Guidance Mode
+  useEffect(() => {
+    if (!poiGuide?.active || !poiGuide.autoZoom || !activePoiSub) return;
+    const targetCam = computeProgressivePoiCamera(
+      activePoiSub.xKm,
+      activePoiSub.zKm,
+      activeSpiPos ? activeSpiPos.xKm : null,
+      activeSpiPos ? activeSpiPos.zKm : null,
+      assets.spanKm,
+      size.w,
+      size.h,
+      activePoiLethalM,
+    );
+
+    let rafId = 0;
+    const tick = () => {
+      const cur = useTacStore.getState().ui.camera;
+      const g = useTacStore.getState().poiGuide;
+      if (!g?.active || !g.autoZoom) return;
+      const dx = targetCam.cx - cur.cx;
+      const dz = targetCam.cz - cur.cz;
+      const dzoom = targetCam.zoom - cur.zoom;
+      const zoomRelErr = Math.abs(dzoom) / Math.max(targetCam.zoom, 1);
+      if (Math.hypot(dx, dz) < 0.002 && zoomRelErr < 0.005) {
+        setCameraLocal(targetCam.cx, targetCam.cz, targetCam.zoom);
+        return;
+      }
+      const alpha = 0.22;
+      setCameraLocal(cur.cx + dx * alpha, cur.cz + dz * alpha, cur.zoom + dzoom * alpha);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    poiGuide?.active,
+    poiGuide?.autoZoom,
+    activePoiSub?.id,
+    activePoiSub?.xKm,
+    activePoiSub?.zKm,
+    activeSpiPos?.xKm,
+    activeSpiPos?.zKm,
+    assets.spanKm,
+    size.w,
+    size.h,
+    activePoiLethalM,
+    setCameraLocal,
+  ]);
+
+  // Subtle WebAudio lock tone when POI enters the lethal blast circle
+  useEffect(() => {
+    if (!poiGuide?.active || !activePoiSub || !activeSpiPos) {
+      wasInKillZoneRef.current = { key: '', inZone: false };
+      return;
+    }
+    const key = `${poiGuide.siteKey}:${activePoiSub.id}`;
+    const distM = Math.hypot(activeSpiPos.xKm - activePoiSub.xKm, activeSpiPos.zKm - activePoiSub.zKm) * 1000;
+    const inZone = distM <= activePoiLethalM;
+    const prev = wasInKillZoneRef.current;
+    if (inZone && (prev.key !== key || !prev.inZone) && poiGuide.audioTone) {
+      playKillSolutionTone();
+    }
+    wasInKillZoneRef.current = { key, inZone };
+  }, [poiGuide?.active, poiGuide?.siteKey, poiGuide?.audioTone, activePoiSub, activeSpiPos, activePoiLethalM]);
+
+  // Live confirmation toast when a radar on the guided SAM site is destroyed via /hudmsg
+  useEffect(() => {
+    if (!poiGuide?.active || !guidedSamSite || !live.hudFeed?.length) return;
+    const latest = live.hudFeed.find(
+      (ev) => ev.kind === 'sam_destroyed' && ev.siteKey === guidedSamSite.key && ev.component === 'radar',
+    );
+    if (latest && latest.id > lastHudKillToastIdRef.current) {
+      lastHudKillToastIdRef.current = latest.id;
+      addToast({
+        title: `RADAR DESTROYED · ${guidedSamSite.lbl}`,
+        message: latest.msg,
+        level: 'success',
+      });
+    }
+  }, [poiGuide?.active, guidedSamSite, live.hudFeed, addToast]);
 
   // Update 3-second fading breadcrumb trails for enemy aircraft on live updates
   useEffect(() => {
@@ -377,11 +540,20 @@ export const TacticalMapCanvas: React.FC = () => {
 
       const k = e.key.toLowerCase();
       if (k === 'escape') {
+        if (useTacStore.getState().poiGuide?.active) {
+          stopPoiGuide();
+          return;
+        }
         setCtxMenu(null);
         setLegendOpen(false);
         setRulerMode(false);
         setRulerCoords(null);
         setRulerProbe(null);
+      } else if (k === ' ' && useTacStore.getState().poiGuide?.active) {
+        e.preventDefault();
+        if (guidedSubTargets.length > 0) {
+          completeAndAdvancePoiSub(guidedSubTargets.map((st) => st.id));
+        }
       } else if (k === 'r') {
         const next = !useTacStore.getState().rulerMode;
         setRulerMode(next);
@@ -403,7 +575,7 @@ export const TacticalMapCanvas: React.FC = () => {
         setCamera(0, 0, 1.05);
       } else if (k === '+' || k === '=') {
         const c = useTacStore.getState().ui.camera;
-        setCamera(c.cx, c.cz, Math.min(140, c.zoom * 1.35));
+        setCamera(c.cx, c.cz, Math.min(320, c.zoom * 1.35));
       } else if (k === '-') {
         const c = useTacStore.getState().ui.camera;
         setCamera(c.cx, c.cz, Math.max(1, c.zoom / 1.35));
@@ -411,7 +583,7 @@ export const TacticalMapCanvas: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setCamera, setRulerCoords, setRulerMode, toggleLayer]);
+  }, [setCamera, setRulerCoords, setRulerMode, toggleLayer, stopPoiGuide, completeAndAdvancePoiSub, guidedSubTargets]);
 
   // Load vector roads JSON once per URL
   useEffect(() => {
@@ -891,34 +1063,231 @@ export const TacticalMapCanvas: React.FC = () => {
         }
       }
 
-      // 11. SAM Sites + Deep Pad Blueprint Zoom (>=14x)
+      // 11. SAM Sites + Live Liveness Badges + Deep Pad & Precision POI Blueprint
       if (ui.layers.sams && bundle.sams) {
         const showBlueprint = ui.camera.zoom >= 14;
+        const doneSubSet = new Set(poiGuide?.completedSubIds ?? []);
         for (const s of bundle.sams as SamSite[]) {
           const isEnemy = s.team !== ui.myTeam;
           if (!isEnemy && !ui.layers.friendly) continue;
           const [sx, sy] = worldToScreen(s.x, s.z, vp);
           const isFocus = activeFocusKey === s.key;
-          const dead = killedSet.has(s.key);
+          const isGuidedSite = Boolean(poiGuide?.active && poiGuide.siteKey === s.key);
+          const samSt = ui.layers.live8111 && live.inMatch && isEnemy ? live.samStatuses?.[s.key] : undefined;
+          const dead = killedSet.has(s.key) || samSt?.status === 'dead';
           const hotSam = ui.layers.live8111 && live.inMatch && isEnemy && !dead ? live.hotSams?.[s.key] : undefined;
+          const effStatus = dead ? 'dead' : hotSam || samSt?.status === 'hot' ? 'hot' : samSt?.status || 'unknown';
 
           ctx.save();
-          ctx.globalAlpha = dead ? 0.48 : 1;
+          ctx.globalAlpha = dead && !isGuidedSite ? 0.44 : 1;
 
-          if (hotSam && (hotSam.kills > 0 || hotSam.intercepts > 0)) {
+          if ((effStatus === 'hot') && (hotSam || samSt)) {
             const pPhase = (Date.now() % 1800) / 1800;
-            const hr = (showBlueprint ? 28 : 13) + pPhase * (showBlueprint ? 12 : 11);
+            const hr = (showBlueprint || isGuidedSite ? 28 : 13) + pPhase * (showBlueprint || isGuidedSite ? 12 : 11);
             ctx.save();
             ctx.strokeStyle = '#ef4444';
             ctx.globalAlpha = Math.max(0.18, 0.85 - pPhase * 0.65);
-            ctx.lineWidth = showBlueprint ? 1.8 : 2.2;
+            ctx.lineWidth = showBlueprint || isGuidedSite ? 1.8 : 2.2;
             ctx.beginPath();
             ctx.arc(sx, sy, hr, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
+          } else if (effStatus === 'alive' && !showBlueprint && !isGuidedSite) {
+            ctx.save();
+            ctx.strokeStyle = '#10b981';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(sx, sy, Math.max(10, 11 * iconScale), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          } else if (effStatus === 'degraded' && !showBlueprint && !isGuidedSite) {
+            ctx.save();
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.arc(sx, sy, Math.max(10, 11 * iconScale), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
           }
 
-          if (showBlueprint && s.subs && s.subs.length > 0) {
+          if (isGuidedSite) {
+            // Precision POI Guidance Blueprint: metric rings + dual-radar-first sub-unit callouts
+            const siteSubs = buildPoiSubTargets(s);
+            const activeSub = siteSubs.find((st) => st.id === poiGuide?.activeSubId) ?? siteSubs[0];
+            if (activeSub) {
+              const [atx, aty] = worldToScreen(activeSub.xKm, activeSub.zKm, vp);
+              // Subtle 50m and 100m concentric metric rings around active target radar
+              for (const ringM of [50, 100]) {
+                const rPx = kmToPx(ringM / 1000, vp);
+                if (rPx >= 14 && rPx <= Math.max(cssW, cssH) * 1.4) {
+                  ctx.save();
+                  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([3, 4]);
+                  ctx.beginPath(); ctx.arc(atx, aty, rPx, 0, Math.PI * 2); ctx.stroke();
+                  ctx.setLineDash([]);
+                  ctx.font = '700 9px monospace';
+                  ctx.fillStyle = 'rgba(203, 213, 225, 0.65)';
+                  ctx.fillText(`${ringM}m`, atx + 4, aty - rPx + 10);
+                  ctx.restore();
+                }
+              }
+
+              // Bold lethal kill-zone ring around active target radar
+              const lethalPx = Math.max(8, kmToPx(activePoiLethalM / 1000, vp));
+              const inZone = activeSpiPos
+                ? Math.hypot(activeSpiPos.xKm - activeSub.xKm, activeSpiPos.zKm - activeSub.zKm) * 1000 <= activePoiLethalM
+                : false;
+              ctx.save();
+              ctx.fillStyle = inZone ? 'rgba(52, 211, 153, 0.14)' : 'rgba(250, 204, 21, 0.08)';
+              ctx.strokeStyle = inZone ? '#34d399' : '#facc15';
+              ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.arc(atx, aty, lethalPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+              ctx.restore();
+            }
+
+            // Collect sub-unit labels and draw with radial leader lines + collision avoidance so ZERO labels overlap!
+            interface SubLbl {
+              ux: number;
+              uy: number;
+              bx: number;
+              by: number;
+              tw: number;
+              th: number;
+              txt: string;
+              stroke: string;
+              fill: string;
+              priority: number;
+            }
+            const [padCx, padCy] = worldToScreen(s.x, s.z, vp);
+            const subLabels: SubLbl[] = [];
+
+            for (const sub of siteSubs) {
+              const [ux, uy] = worldToScreen(sub.xKm, sub.zKm, vp);
+              const isAct = sub.id === activeSub?.id;
+              const isDone = doneSubSet.has(sub.id);
+              const dM = activeSpiPos
+                ? Math.hypot(sub.xKm - activeSpiPos.xKm, sub.zKm - activeSpiPos.zKm) * 1000
+                : null;
+              const willKill = dM !== null && dM <= activePoiLethalM;
+
+              ctx.save();
+              if (willKill) {
+                ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
+                ctx.strokeStyle = '#34d399';
+                ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.arc(ux, uy, isAct ? 13 : 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+              } else if (isAct) {
+                ctx.strokeStyle = '#facc15';
+                ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.arc(ux, uy, 12, 0, Math.PI * 2); ctx.stroke();
+              }
+
+              if (sub.role === 'C') {
+                ctx.fillStyle = isDone ? '#475569' : '#e879f9';
+                ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
+                ctx.beginPath(); ctx.moveTo(ux, uy - 7); ctx.lineTo(ux + 7, uy); ctx.lineTo(ux, uy + 7); ctx.lineTo(ux - 7, uy); ctx.closePath();
+                ctx.fill(); ctx.stroke();
+              } else if (sub.isRadar) {
+                ctx.fillStyle = isDone ? '#475569' : sub.role === 'T' ? '#facc15' : '#38bdf8';
+                ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.6;
+                ctx.beginPath(); ctx.moveTo(ux, uy - 8.5); ctx.lineTo(ux + 7.5, uy + 6.5); ctx.lineTo(ux - 7.5, uy + 6.5); ctx.closePath();
+                ctx.fill(); ctx.stroke();
+              } else {
+                ctx.fillStyle = isDone ? '#475569' : '#ef4444';
+                ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3;
+                ctx.fillRect(ux - 5, uy - 5, 10, 10); ctx.strokeRect(ux - 5, uy - 5, 10, 10);
+              }
+              ctx.restore();
+
+              const parts = [sub.label];
+              if (isDone) parts.push('✓ DONE');
+              else if (willKill && dM !== null) parts.push(`✓ KILL ${Math.round(dM)}m`);
+              else if (dM !== null && dM <= 1500) parts.push(`${Math.round(dM)}m`);
+              const lblTxt = parts.join(' · ');
+              ctx.font = '700 10px monospace';
+              const tw = ctx.measureText(lblTxt).width + 8;
+              const th = 16;
+
+              // Push label radially outward away from pad center
+              let rdx = ux - padCx;
+              let rdy = uy - padCy;
+              const rlen = Math.hypot(rdx, rdy);
+              if (rlen < 1) {
+                rdx = sub.isRadar ? 0 : 1;
+                rdy = sub.isRadar ? -1 : 0;
+              } else {
+                rdx /= rlen;
+                rdy /= rlen;
+              }
+              const offsetDist = isAct ? 30 : 22;
+              const bx = ux + rdx * offsetDist - (rdx < -0.25 ? tw : rdx > 0.25 ? 0 : tw / 2);
+              const by = uy + rdy * offsetDist - th / 2;
+
+              subLabels.push({
+                ux,
+                uy,
+                bx,
+                by,
+                tw,
+                th,
+                txt: lblTxt,
+                stroke: willKill ? '#34d399' : isAct ? '#facc15' : isDone ? '#64748b' : sub.isRadar ? '#facc15' : 'rgba(255,255,255,0.45)',
+                fill: willKill ? '#6ee7b7' : isAct ? '#fef08a' : isDone ? '#94a3b8' : '#f8fafc',
+                priority: isAct ? 100 : willKill ? 90 : sub.isRadar ? 80 : isDone ? 20 : 50,
+              });
+
+              hits.push({
+                x: ux,
+                y: uy,
+                r: 13,
+                title: `${s.lbl} — ${sub.label}`,
+                subtitle: dM !== null ? `${Math.round(dM)} m from SPI` : `Offset (${Math.round(sub.dxM)}m E, ${Math.round(sub.dzM)}m N)`,
+                body: isDone ? 'Tasked (click to re-select)' : 'Click to lock POI Guidance onto this unit',
+                targetKey: s.key,
+                subId: sub.id,
+                worldX: sub.xKm,
+                worldZ: sub.zKm,
+              });
+            }
+
+            // Iterative de-overlap pass for crisp zero-collision blueprint labels
+            subLabels.sort((a, b) => b.priority - a.priority);
+            const settledBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+            for (const sl of subLabels) {
+              let x = sl.bx;
+              let y = sl.by;
+              for (let iter = 0; iter < 12; iter++) {
+                const hit = settledBoxes.find(
+                  (b) => x < b.x1 + 3 && x + sl.tw + 3 > b.x0 && y < b.y1 + 3 && y + sl.th + 3 > b.y0,
+                );
+                if (!hit) break;
+                const pushUp = sl.uy <= (hit.y0 + hit.y1) / 2;
+                y = pushUp ? hit.y0 - sl.th - 4 : hit.y1 + 4;
+              }
+              settledBoxes.push({ x0: x, y0: y, x1: x + sl.tw, y1: y + sl.th });
+
+              // Draw crisp leader line from sub-unit marker to label box edge
+              const lx = Math.max(x, Math.min(x + sl.tw, sl.ux));
+              const ly = Math.max(y, Math.min(y + sl.th, sl.uy));
+              ctx.save();
+              ctx.strokeStyle = sl.stroke;
+              ctx.globalAlpha = 0.72;
+              ctx.lineWidth = 1;
+              ctx.beginPath(); ctx.moveTo(sl.ux, sl.uy); ctx.lineTo(lx, ly); ctx.stroke();
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = 'rgba(4, 10, 20, 0.94)';
+              ctx.strokeStyle = sl.stroke;
+              ctx.lineWidth = 1.25;
+              ctx.beginPath(); ctx.roundRect(x, y, sl.tw, sl.th, 4); ctx.fill(); ctx.stroke();
+              ctx.font = '700 10px monospace';
+              ctx.fillStyle = sl.fill;
+              ctx.fillText(sl.txt, x + 4, y + 11);
+              ctx.restore();
+            }
+          } else if (showBlueprint && s.subs && s.subs.length > 0) {
             if (isEnemy && ui.layers.padSplash && ui.camera.zoom >= 16) {
               const splashPx = kmToPx(0.065, vp);
               const dice: [number, number][] = [[0, 0], [-0.085, 0.085], [0.085, 0.085], [-0.085, -0.085], [0.085, -0.085]];
@@ -962,32 +1331,37 @@ export const TacticalMapCanvas: React.FC = () => {
               dead,
             });
 
-            if (isFocus || hotSam || ui.camera.zoom >= 1.8) {
-              const hotSuffix = hotSam
-                ? hotSam.kills > 0
-                  ? ` · HOT ☠${hotSam.kills}${hotSam.intercepts > 0 ? ` ⚡${hotSam.intercepts}` : ''}`
-                  : ` · HOT ⚡${hotSam.intercepts}`
-                : '';
+            if (isFocus || effStatus === 'hot' || effStatus === 'alive' || effStatus === 'degraded' || ui.camera.zoom >= 1.8) {
+              const statusSuffix =
+                effStatus === 'hot'
+                  ? ` · HOT ☠${hotSam?.kills ?? samSt?.kills ?? 0}${(hotSam?.intercepts ?? samSt?.intercepts ?? 0) > 0 ? ` ⚡${hotSam?.intercepts ?? samSt?.intercepts}` : ''}`
+                  : effStatus === 'degraded' && samSt
+                    ? ` · DMG ${samSt.radarsKilled}/${samSt.radarsTotal}R`
+                    : effStatus === 'alive'
+                      ? ' · LIVE'
+                      : '';
               labelQueue.push({
-                priority: hotSam ? 98 : isFocus ? 100 : s.isLong ? 66 : 58,
+                priority: effStatus === 'hot' ? 98 : isFocus ? 100 : effStatus === 'degraded' ? 90 : effStatus === 'alive' ? 84 : s.isLong ? 66 : 58,
                 ax: sx, ay: sy,
-                text: dead ? `${s.lbl} ✕` : `${s.lbl}${hotSuffix}`,
-                color: dead ? '#94a3b8' : hotSam ? '#fecaca' : isLight ? '#0f172a' : '#f8fafc',
-                border: hotSam ? '#ef4444' : isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
-                force: isFocus || Boolean(hotSam),
+                text: dead ? `${s.lbl} ✕ DEAD` : `${s.lbl}${statusSuffix}`,
+                color: dead ? '#94a3b8' : effStatus === 'hot' ? '#fecaca' : effStatus === 'degraded' ? '#fde68a' : effStatus === 'alive' ? '#a7f3d0' : isLight ? '#0f172a' : '#f8fafc',
+                border: effStatus === 'hot' ? '#ef4444' : effStatus === 'degraded' ? '#f59e0b' : effStatus === 'alive' ? '#10b981' : isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
+                force: isFocus || effStatus === 'hot' || effStatus === 'degraded',
               });
             }
           }
           ctx.restore();
 
-          hits.push({
-            x: sx, y: sy, r: Math.max(11, Math.round(12 * iconScale)),
-            title: `${s.lbl} (${s.sys})${dead ? ' [DESTROYED]' : hotSam ? ` [HOT · ${hotSam.kills}K/${hotSam.intercepts}I]` : ''}`,
-            subtitle: `${s.g}-KP${s.kp} · Cover: ${s.cov}`,
-            body: `${hotSam ? `ACTIVE FIRE: ${hotSam.kills} air kill(s), ${hotSam.intercepts} intercept(s)${hotSam.lastVictim ? ` · Last: ${hotSam.lastVictim}` : ''}\n` : ''}Elev ${Math.round(s.y)}m · Click to inspect · Dbl-click 24× blueprint`,
-            targetKey: s.key,
-            worldX: s.x, worldZ: s.z,
-          });
+          if (!isGuidedSite) {
+            hits.push({
+              x: sx, y: sy, r: Math.max(11, Math.round(12 * iconScale)),
+              title: `${s.lbl} (${s.sys})${dead ? ' [DEAD]' : effStatus === 'hot' ? ` [HOT · ${hotSam?.kills ?? samSt?.kills ?? 0}K]` : effStatus === 'degraded' && samSt ? ` [DMG ${samSt.radarsKilled}/${samSt.radarsTotal}R]` : effStatus === 'alive' ? ' [LIVE SPOTTED]' : ''}`,
+              subtitle: `${s.g}-KP${s.kp} · Cover: ${s.cov}`,
+              body: `${hotSam ? `ACTIVE FIRE: ${hotSam.kills} air kill(s), ${hotSam.intercepts} intercept(s)${hotSam.lastVictim ? ` · Last: ${hotSam.lastVictim}` : ''}\n` : ''}Right-click → Guide Accurate POI (Radars First)`,
+              targetKey: s.key,
+              worldX: s.x, worldZ: s.z,
+            });
+          }
         }
       }
 
@@ -1567,7 +1941,92 @@ export const TacticalMapCanvas: React.FC = () => {
       ctx.restore();
     }
 
-    // 17. Smart Physics Ruler Overlay (aircraft-aware speed + live LOS probe!)
+    // 17. Precision POI True-Scale Bomb Splash Overlay & Correction Arrow (works both live & Sim POI!)
+    if (poiGuide?.active && activePoiSub && activeSpiPos) {
+      const [spix, spiy] = worldToScreen(activeSpiPos.xKm, activeSpiPos.zKm, vp);
+      const [tx, ty] = worldToScreen(activePoiSub.xKm, activePoiSub.zKm, vp);
+      const nudge = formatNudge(activeSpiPos.xKm, activeSpiPos.zKm, activePoiSub.xKm, activePoiSub.zKm);
+      const inZone = nudge.distM <= activePoiLethalM;
+      const isClose = nudge.distM <= activePoiLethalM * 2.1;
+      const col = inZone ? '#34d399' : isClose ? '#facc15' : '#fb923c';
+
+      const lethalPx = Math.max(6, kmToPx(activePoiLethalM / 1000, vp));
+      const dmgPx = Math.max(10, kmToPx(activePoiWeapon.damageM / 1000, vp));
+
+      ctx.save();
+      // Outer damage radius (dashed)
+      ctx.strokeStyle = inZone ? 'rgba(52, 211, 153, 0.55)' : 'rgba(250, 204, 21, 0.42)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(spix, spiy, dmgPx, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Inner lethal blast zone (filled + solid)
+      ctx.fillStyle = inZone ? 'rgba(52, 211, 153, 0.22)' : isClose ? 'rgba(250, 204, 21, 0.16)' : 'rgba(249, 115, 22, 0.14)';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(spix, spiy, lethalPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      // Arrow vector FROM SPI TO active target radar
+      const dx = tx - spix;
+      const dy = ty - spiy;
+      const pxLen = Math.hypot(dx, dy);
+      if (pxLen >= 8) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(spix, spiy); ctx.lineTo(tx, ty); ctx.stroke();
+
+        const ux = dx / pxLen;
+        const uy = dy / pxLen;
+        const headLen = 9;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - ux * headLen - uy * 5, ty - uy * headLen + ux * 5);
+        ctx.lineTo(tx - ux * headLen + uy * 5, ty - uy * headLen - ux * 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Draw crisp crosshair on SPI (especially needed in Sim mode when live.spi is absent)
+      const arm = 12;
+      const gap = 4;
+      ctx.strokeStyle = 'rgba(4, 8, 16, 0.9)';
+      ctx.lineWidth = 3.8;
+      ctx.beginPath();
+      ctx.moveTo(spix, spiy - arm); ctx.lineTo(spix, spiy - gap);
+      ctx.moveTo(spix, spiy + gap); ctx.lineTo(spix, spiy + arm);
+      ctx.moveTo(spix - arm, spiy); ctx.lineTo(spix - gap, spiy);
+      ctx.moveTo(spix + gap, spiy); ctx.lineTo(spix + arm, spiy);
+      ctx.stroke();
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(spix, spiy - arm); ctx.lineTo(spix, spiy - gap);
+      ctx.moveTo(spix, spiy + gap); ctx.lineTo(spix, spiy + arm);
+      ctx.moveTo(spix - arm, spiy); ctx.lineTo(spix - gap, spiy);
+      ctx.moveTo(spix + gap, spiy); ctx.lineTo(spix + arm, spiy);
+      ctx.stroke();
+
+      // Floating midpoint callout pill
+      const midTxt = inZone
+        ? `✓ IN BLAST (${Math.round(nudge.distM)}m / ${activePoiLethalM}m)`
+        : `${nudge.arrow} MOVE ${Math.round(nudge.distM)}m ${nudge.cardinal}`;
+      ctx.font = '700 11px monospace';
+      const mw = ctx.measureText(midTxt).width;
+      const mx = (spix + tx) / 2;
+      const my = (spiy + ty) / 2 - 14;
+      ctx.fillStyle = 'rgba(4, 10, 20, 0.94)';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(mx - mw / 2 - 7, my - 12, mw + 14, 20, 5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.fillText(midTxt, mx - mw / 2, my + 2);
+      ctx.restore();
+    }
+
+    // 18. Smart Physics Ruler Overlay (aircraft-aware speed + live LOS probe!)
     if (rulerCoords) {
       const [x0, y0] = worldToScreen(rulerCoords.x0, rulerCoords.z0, vp);
       const [x1, y1] = worldToScreen(rulerCoords.x1, rulerCoords.z1, vp);
@@ -1625,7 +2084,7 @@ export const TacticalMapCanvas: React.FC = () => {
 
     ctx.restore();
     hitsRef.current = hits;
-  }, [ui, bundle, assets, size, dpr, assetTick, losCanvas, live, rulerCoords, rulerProbe, hoveredTargetKey, hovered, selectedAircraft]);
+  }, [ui, bundle, assets, size, dpr, assetTick, losCanvas, live, rulerCoords, rulerProbe, hoveredTargetKey, hovered, selectedAircraft, poiGuide, activePoiSub, activeSpiPos, activePoiLethalM, activePoiWeapon]);
 
   const makeVp = (): MapViewport => ({
     minKm: assets.minKm,
@@ -1651,7 +2110,10 @@ export const TacticalMapCanvas: React.FC = () => {
     const sy = e.clientY - rect.top;
     const [wx, wz] = screenToWorld(sx, sy, makeVp());
     const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    const nextZoom = Math.max(1, Math.min(140, ui.camera.zoom * factor));
+    const nextZoom = Math.max(1, Math.min(320, ui.camera.zoom * factor));
+    if (poiGuide?.active && poiGuide.autoZoom) {
+      setPoiGuideAutoZoom(false);
+    }
     const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
     const nextPxPerKm = baseScale * nextZoom;
     setCamera(wx - (sx - size.w / 2) / nextPxPerKm, wz + (sy - size.h / 2) / nextPxPerKm, nextZoom);
@@ -1709,6 +2171,9 @@ export const TacticalMapCanvas: React.FC = () => {
         if (ui.layers.liveFollowPlayer) {
           toggleLayer('liveFollowPlayer', false);
         }
+        if (poiGuide?.active && poiGuide.autoZoom) {
+          setPoiGuideAutoZoom(false);
+        }
       }
       const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
       const pxPerKm = baseScale * ui.camera.zoom;
@@ -1728,7 +2193,24 @@ export const TacticalMapCanvas: React.FC = () => {
 
     if (wasClick) {
       const rect = e.currentTarget.getBoundingClientRect();
-      const found = findHitAt(e.clientX - rect.left, e.clientY - rect.top);
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const found = findHitAt(sx, sy);
+
+      // Clicking a sub-unit inside active POI Guidance locks onto it immediately
+      if (found?.subId && poiGuide?.active) {
+        setPoiGuideSub(found.subId);
+        return;
+      }
+
+      // In offline/non-NE Sim POI rehearsal mode, left-click anywhere places the simulated POI crosshair!
+      if (poiGuide?.active && !(live.inMatch && live.spi) && poiGuide.simSpi !== undefined) {
+        const [wx, wz] = screenToWorld(sx, sy, makeVp());
+        setPoiGuideSimSpi({ xKm: wx, zKm: wz });
+        if (!poiGuide.autoZoom) setPoiGuideAutoZoom(true);
+        return;
+      }
+
       if (found) {
         if (found.targetKey) {
           selectTarget(found.targetKey);
@@ -1928,7 +2410,34 @@ export const TacticalMapCanvas: React.FC = () => {
             {drawerOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{drawerOpen ? 'Hide' : 'Panel'}</span>
           </button>
+
+          {!isLiveWTMode && bundle && samCountsSummary.total > 0 && (
+            <button
+              onClick={() => setSamBoardOpen(!samBoardOpen)}
+              title="Toggle Enemy SAM Liveness & Quick POI Guidance Board"
+              className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-bold font-mono-tac cursor-pointer hover:brightness-110"
+              style={{
+                backgroundColor: samBoardOpen
+                  ? 'rgba(239, 68, 68, 0.25)'
+                  : samCountsSummary.hot > 0
+                    ? 'rgba(239, 68, 68, 0.16)'
+                    : 'rgba(15, 23, 42, 0.9)',
+                borderColor: samCountsSummary.hot > 0 ? '#ef4444' : samBoardOpen ? '#facc15' : 'var(--border-strong)',
+                color: samCountsSummary.hot > 0 ? '#fecaca' : '#e2e8f0',
+              }}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
+              <span>
+                SAMs:{samCountsSummary.alive + samCountsSummary.hot}/{samCountsSummary.total}
+                {samCountsSummary.hot > 0 ? ` · ${samCountsSummary.hot}H` : ''}
+                {samCountsSummary.dead > 0 ? ` · ${samCountsSummary.dead}D` : ''}
+              </span>
+            </button>
+          )}
         </div>
+
+        {/* Toggleable Floating Enemy SAM Liveness Board */}
+        {!isLiveWTMode && bundle && <SamStatusBoard bundle={bundle} />}
 
         {/* Live 8111 AWACS Telemetry & Threat Strip (only visible when in-match) */}
         {live.inMatch && ui.layers.live8111 && (
@@ -2146,7 +2655,7 @@ export const TacticalMapCanvas: React.FC = () => {
         )}
 
         <button
-          onClick={() => setCamera(ui.camera.cx, ui.camera.cz, Math.min(140, ui.camera.zoom * 1.4))}
+          onClick={() => setCamera(ui.camera.cx, ui.camera.cz, Math.min(320, ui.camera.zoom * 1.4))}
           title="Zoom In (+)"
           className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
           style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
@@ -2339,9 +2848,9 @@ export const TacticalMapCanvas: React.FC = () => {
       {/* Right-Click Context Menu */}
       {ctxMenu && (
         <div
-          className="fixed z-40 w-52 py-1 rounded-lg border shadow-2xl text-xs backdrop-blur-md"
+          className="fixed z-40 w-60 py-1 rounded-lg border shadow-2xl text-xs backdrop-blur-md"
           style={{
-            left: Math.min(window.innerWidth - 220, ctxMenu.sx + (containerRef.current?.getBoundingClientRect().left ?? 0)),
+            left: Math.min(window.innerWidth - 250, ctxMenu.sx + (containerRef.current?.getBoundingClientRect().left ?? 0)),
             top: Math.min(window.innerHeight - 210, ctxMenu.sy + (containerRef.current?.getBoundingClientRect().top ?? 0)),
             backgroundColor: 'rgba(8, 16, 28, 0.97)',
             borderColor: 'var(--border-strong)',
@@ -2350,6 +2859,18 @@ export const TacticalMapCanvas: React.FC = () => {
         >
           {ctxMenu.targetKey && (
             <>
+              {bundle?.sams?.some((s) => s.key === ctxMenu.targetKey) && (
+                <button
+                  onClick={() => {
+                    startPoiGuide(ctxMenu.targetKey!);
+                    setCtxMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-emerald-500/20 cursor-pointer font-extrabold text-emerald-300 flex items-center gap-1.5 border-b border-emerald-500/30"
+                >
+                  <Target className="w-3.5 h-3.5 shrink-0" />
+                  <span>Guide Accurate POI (Radars First)</span>
+                </button>
+              )}
               <button
                 onClick={() => {
                   selectTarget(ctxMenu.targetKey!);
@@ -2429,6 +2950,26 @@ export const TacticalMapCanvas: React.FC = () => {
             Reset View (0)
           </button>
         </div>
+      )}
+
+      {/* Precision POI Guidance Director HUD */}
+      {guidedSamSite && activePoiSub && (
+        <PoiGuideHUD
+          site={guidedSamSite}
+          subTargets={guidedSubTargets}
+          activeSub={activePoiSub}
+          spiPos={activeSpiPos}
+          samStatus={live.inMatch ? live.samStatuses?.[guidedSamSite.key] : undefined}
+          nextAliveLabel={nextAliveSam?.lbl}
+          onMarkDeadAndNext={() => {
+            if (!killedSet.has(guidedSamSite.key)) toggleKilled(guidedSamSite.key);
+            if (nextAliveSam) {
+              startPoiGuide(nextAliveSam.key);
+            } else {
+              stopPoiGuide();
+            }
+          }}
+        />
       )}
 
       {/* Hover Tooltip */}

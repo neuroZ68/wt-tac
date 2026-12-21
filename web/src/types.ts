@@ -778,12 +778,59 @@ export interface LiveHudEvent {
   id: number;
   timeSec: number;
   kind: 'sam_kill_air' | 'sam_destroyed' | 'sam_intercept' | string;
+  component?: 'radar' | 'launcher' | 'cover' | string;
   actor?: string;
   target?: string;
   system?: string;
   siteKey?: string;
   siteLabel?: string;
   msg: string;
+}
+
+export interface LiveSamStatus {
+  siteKey: string;
+  siteLabel: string;
+  system: string;
+  grid: string;
+  xKm: number;
+  zKm: number;
+  status: 'hot' | 'alive' | 'degraded' | 'dead' | 'unknown' | string;
+  radarsTotal: number;
+  radarsKilled: number;
+  launchersTotal: number;
+  launchersKilled: number;
+  coverTotal: number;
+  coverKilled: number;
+  kills: number;
+  intercepts: number;
+  spottedLive: boolean;
+  lastActiveSec?: number;
+  lastEvent?: string;
+  confidence?: 'high' | 'medium' | 'low' | string;
+}
+
+export interface LiveSamSystemSummary {
+  system: string;
+  sitesTotal: number;
+  hotCount: number;
+  aliveCount: number;
+  degradedCount: number;
+  deadCount: number;
+  radarsKilled: number;
+  launchersKilled: number;
+  coverKilled: number;
+}
+
+export interface PoiGuideState {
+  active: boolean;
+  siteKey: string;
+  activeSubId: string;
+  completedSubIds: string[];
+  weaponId: string;
+  customRadiusM?: number;
+  autoZoom: boolean;
+  audioTone: boolean;
+  simSpi?: { xKm: number; zKm: number } | null;
 }
 
 export interface LiveState {
@@ -803,6 +850,8 @@ export interface LiveState {
   nearestBandit?: LiveBanditBRA | null;
   spi?: LiveSPI | null;
   hotSams?: Record<string, LiveHotSam>;
+  samStatuses?: Record<string, LiveSamStatus>;
+  samSystemSummary?: LiveSamSystemSummary[];
   liveDeaths?: LiveSamDeath[];
   hudFeed?: LiveHudEvent[];
   playerXKm: number;

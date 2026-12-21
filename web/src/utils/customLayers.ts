@@ -10,6 +10,7 @@ export interface CanvasHitItem {
   body?: string;
   shape?: MapShape;
   targetKey?: string;
+  subId?: string;
   afId?: string;
   playerId?: number;
   timestampSec?: number;

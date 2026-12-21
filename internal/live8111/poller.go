@@ -42,7 +42,10 @@ type Poller struct {
 	lastMatchCraft    string
 	lastMatchTeamHint int
 	blips             friendlyBlipTracker
+	enemyBlips        enemyGroundBlipTracker
 	hotSams           map[string]model.LiveHotSam
+	samDamage         map[string]*samDamageRec
+	sysKills          map[string]*sysKillRec
 	liveDeaths        []model.LiveSamDeath
 	hudFeed           []model.LiveHudEvent
 }
@@ -60,6 +63,8 @@ func NewPoller(baseURL string) *Poller {
 		},
 		capturedKeys: map[string]bool{},
 		hotSams:      map[string]model.LiveHotSam{},
+		samDamage:    map[string]*samDamageRec{},
+		sysKills:     map[string]*sysKillRec{},
 	}
 }
 
@@ -71,7 +76,10 @@ func (p *Poller) resetMatchTrackersLocked() {
 	p.lastMatchCraft = ""
 	p.lastMatchTeamHint = 0
 	p.blips.reset()
+	p.enemyBlips.reset()
 	p.hotSams = map[string]model.LiveHotSam{}
+	p.samDamage = map[string]*samDamageRec{}
+	p.sysKills = map[string]*sysKillRec{}
 	p.liveDeaths = nil
 	p.hudFeed = nil
 }
@@ -392,10 +400,11 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		}
 	}
 
-	// Update friendly aircraft blip-vanish tracker & ingest live /hudmsg SAM events
+	// Update friendly & enemy SAM blip trackers & ingest live /hudmsg SAM events
 	p.mu.Lock()
 	if len(st.Objects) > 0 {
 		p.blips.Update(st.Objects, now)
+		p.enemyBlips.Update(st.Objects, now)
 	}
 	if hudOK {
 		reMatchNeeded := p.ingestHudMsgLocked(hudResp, activeBundle, &st, now)
@@ -414,6 +423,18 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 			}
 		}
 	}
+
+	// Build immutable LiveSamStatus & SamSystemSummary snapshots
+	enemyTeam := 0
+	if st.DetectedMyTeam == 1 {
+		enemyTeam = 2
+	} else if st.DetectedMyTeam == 2 {
+		enemyTeam = 1
+	}
+	if activeBundle != nil && (enemyTeam == 1 || enemyTeam == 2) {
+		st.SamStatuses = buildSamStatuses(activeBundle, enemyTeam, st.Objects, p.hotSams, p.samDamage)
+	}
+	st.SamSystemSummary = buildSamSystemSummary(st.SamStatuses, p.sysKills)
 
 	// Snapshot immutable copies of HotSams, LiveDeaths, HudFeed onto LiveState
 	if len(p.hotSams) > 0 {
@@ -493,13 +514,14 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 		}
 
 		ev := model.LiveHudEvent{
-			ID:      item.ID,
-			TimeSec: item.Time,
-			Kind:    parsed.Kind,
-			Actor:   parsed.Actor,
-			Target:  parsed.Target,
-			System:  parsed.Sam.Canonical,
-			Msg:     item.Msg,
+			ID:        item.ID,
+			TimeSec:   item.Time,
+			Kind:      parsed.Kind,
+			Component: parsed.Component,
+			Actor:     parsed.Actor,
+			Target:    parsed.Target,
+			System:    parsed.Sam.Canonical,
+			Msg:       item.Msg,
 		}
 
 		switch parsed.Kind {
@@ -553,6 +575,19 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 							hot.LastVictim = parsed.Victim
 							hot.Confidence = conf
 							p.hotSams[site.Key] = hot
+
+							// Live firing proves this site still has an active radar; revive if mis-marked dead.
+							dmg := p.ensureSamDamageLocked(site.Key)
+							radTot, _, _ := countSiteComponents(site)
+							if dmg.radarsKilled >= radTot {
+								dmg.radarsKilled = radTot - 1
+							}
+							dmg.revivedAtSec = item.Time
+							dmg.lastActiveSec = item.Time
+							dmg.lastEvent = item.Msg
+							if conf == "high" || dmg.confidence == "" {
+								dmg.confidence = conf
+							}
 						}
 					}
 				}
@@ -582,18 +617,96 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 							hot.Confidence = "high"
 						}
 						p.hotSams[s.Key] = hot
+						dmg := p.ensureSamDamageLocked(s.Key)
+						radTot, _, _ := countSiteComponents(s)
+						if dmg.radarsKilled >= radTot {
+							dmg.radarsKilled = radTot - 1
+						}
+						dmg.revivedAtSec = item.Time
+						dmg.lastActiveSec = item.Time
+						dmg.lastEvent = item.Msg
 						break
 					}
 				}
 			}
 
 		case "sam_destroyed":
-			if !isBackfill && st.SPI != nil && st.SPI.TargetKey != "" && bundle != nil {
-				for _, s := range bundle.SAMs {
-					if s.Key == st.SPI.TargetKey && samSiteMatchesSpec(s, parsed.Sam) {
-						ev.SiteKey = s.Key
-						ev.SiteLabel = s.Label
-						break
+			isEnemySam := enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam
+			if isEnemySam {
+				sk := p.sysKills[parsed.Sam.Canonical]
+				if sk == nil {
+					sk = &sysKillRec{}
+					p.sysKills[parsed.Sam.Canonical] = sk
+				}
+				switch parsed.Component {
+				case "launcher":
+					sk.launchersKilled++
+				case "cover":
+					sk.coverKilled++
+				default:
+					sk.radarsKilled++
+				}
+
+				if !isBackfill && bundle != nil {
+					var matchedSite model.SamSite
+					attrConf := ""
+					foundSite := false
+
+					// Priority 1: Vanished spotted enemy AA/radar blip near matching site
+					if s, ok := p.enemyBlips.consumeNearestVanishedForSam(bundle, enemyTeam, parsed.Sam, now); ok {
+						matchedSite = s
+						attrConf = "high"
+						foundSite = true
+					}
+					// Priority 2: Active player SPI within 1.5 km of matching site
+					if !foundSite && st.SPI != nil && st.SPI.TargetKey != "" && st.SPI.DistM <= 1500 {
+						for _, s := range bundle.SAMs {
+							if s.Key == st.SPI.TargetKey && (enemyTeam == 0 || s.Team == enemyTeam) && samSiteMatchesSpec(s, parsed.Sam) {
+								matchedSite = s
+								attrConf = "high"
+								foundSite = true
+								break
+							}
+						}
+					}
+					// Priority 3: Only one alive matching enemy SAM site remaining on the map
+					if !foundSite {
+						var candidates []model.SamSite
+						for _, s := range bundle.SAMs {
+							if enemyTeam != 0 && s.Team != enemyTeam {
+								continue
+							}
+							if !samSiteMatchesSpec(s, parsed.Sam) {
+								continue
+							}
+							radTot, _, _ := countSiteComponents(s)
+							if d := p.samDamage[s.Key]; d != nil && d.radarsKilled >= radTot {
+								continue
+							}
+							candidates = append(candidates, s)
+						}
+						if len(candidates) == 1 {
+							matchedSite = candidates[0]
+							attrConf = "medium"
+							foundSite = true
+						}
+					}
+
+					if foundSite {
+						ev.SiteKey = matchedSite.Key
+						ev.SiteLabel = matchedSite.Label
+						dmg := p.ensureSamDamageLocked(matchedSite.Key)
+						switch parsed.Component {
+						case "launcher":
+							dmg.launchersKilled++
+						case "cover":
+							dmg.coverKilled++
+						default:
+							dmg.radarsKilled++
+						}
+						dmg.lastActiveSec = item.Time
+						dmg.lastEvent = item.Msg
+						dmg.confidence = attrConf
 					}
 				}
 			}
@@ -759,6 +872,18 @@ func readFloat(m map[string]any, key string) float64 {
 	default:
 		return 0
 	}
+}
+
+func (p *Poller) ensureSamDamageLocked(siteKey string) *samDamageRec {
+	if p.samDamage == nil {
+		p.samDamage = map[string]*samDamageRec{}
+	}
+	rec := p.samDamage[siteKey]
+	if rec == nil {
+		rec = &samDamageRec{}
+		p.samDamage[siteKey] = rec
+	}
+	return rec
 }
 
 func readString(m map[string]any, key string) string {

@@ -474,3 +474,197 @@ func TestPollerLiveSPIAndHotSamAttribution(t *testing.T) {
 		t.Fatalf("unexpected HudFeed: %+v", st3.HudFeed)
 	}
 }
+
+func TestParseHudDestroyedComponents(t *testing.T) {
+	cases := []struct {
+		msg       string
+		wantSys   string
+		wantComp  string
+	}{
+		{`StrikerZero (F-35A) destroyed "S-300" radar`, "S-300", "radar"},
+		{`StrikerZero (F-35A) destroyed "S-300" launcher`, "S-300", "launcher"},
+		{`StrikerZero (Su-30SM2) destroyed FSAF SAMP/T (radar)`, "SAMP/T", "radar"},
+		{`StrikerZero (Su-30SM2) destroyed FSAF SAMP/T (TEL)`, "SAMP/T", "launcher"},
+		{`StrikerZero (Su-30SM2) destroyed ItO 90M`, "ItO 90M", "cover"},
+		{`StrikerZero (F-15EX) destroyed Pantsir-S1`, "Pantsir-S1", "cover"},
+	}
+	for _, tc := range cases {
+		p, ok := ParseHudDamageLine(tc.msg)
+		if !ok || p.Kind != "sam_destroyed" || p.Sam.Canonical != tc.wantSys || p.Component != tc.wantComp {
+			t.Errorf("ParseHudDamageLine(%q) = ok:%v sys:%q comp:%q, want sys:%q comp:%q",
+				tc.msg, ok, p.Sam.Canonical, p.Component, tc.wantSys, tc.wantComp)
+		}
+	}
+}
+
+func TestPollerLiveSamLivenessLifecycle(t *testing.T) {
+	span := 65536.0
+	spanKm := 131.072
+
+	kamStd := &model.NEMapBundle{
+		MapID:  "kamchatka",
+		Label:  "Kamchatka",
+		Mirror: false,
+		MinKm:  -65.536,
+		SpanKm: spanKm,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: -50.0, ZKm: -35.0},
+			{ID: "t2_main", Team: 2, XKm: 45.0, ZKm: 35.0},
+		},
+		SAMs: []model.SamSite{
+			{
+				Key:        "sam_sampt_01",
+				Label:      "SAMP/T #01",
+				System:     "SAMP/T",
+				Team:       2,
+				IsLong:     true,
+				XKm:        34.6,
+				ZKm:        -9.0,
+				Grid:       "E7",
+				Keypad:     4,
+				CoverDesc:  "2x Crotale NG",
+				CoverCount: 2,
+				RangeKm:    45,
+				Subs: []model.SubUnitOffset{
+					{DxM: -6, DzM: -90, Role: "T"},
+					{DxM: 0, DzM: 0, Role: "T"},
+					{DxM: -79, DzM: -116, Role: "L"},
+					{DxM: 107, DzM: -96, Role: "L"},
+					{DxM: 131, DzM: 39, Role: "L"},
+					{DxM: -44, DzM: 131, Role: "L"},
+					{DxM: 36, DzM: -402, Role: "C"},
+					{DxM: -401, DzM: -44, Role: "C"},
+				},
+			},
+			{
+				Key:        "sam_sampt_02",
+				Label:      "SAMP/T #02",
+				System:     "SAMP/T",
+				Team:       2,
+				IsLong:     true,
+				XKm:        13.9,
+				ZKm:        9.6,
+				Grid:       "D5",
+				Keypad:     6,
+				CoverDesc:  "2x Crotale NG",
+				CoverCount: 2,
+				RangeKm:    45,
+				Subs: []model.SubUnitOffset{
+					{DxM: 0, DzM: 0, Role: "T"},
+					{DxM: 60, DzM: -60, Role: "T"},
+					{DxM: 100, DzM: 20, Role: "L"},
+				},
+			},
+		},
+	}
+
+	toNorm := func(xKm, zKm float64) (float64, float64) {
+		return (xKm + 65.536) / spanKm, (65.536 - zKm) / spanKm
+	}
+
+	tick := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"valid":   true,
+				"map_min": []float64{-span, -span},
+				"map_max": []float64{span, span},
+			})
+		case "/indicators":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "su_30sm2", "compass": 90.0})
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 6500.0, "M": 1.05})
+		case "/map_obj.json":
+			px, py := toNorm(-20.0, -10.0)
+			af1x, af1y := toNorm(-50.0, -35.0)
+			af2x, af2y := toNorm(45.0, 35.0)
+			objs := []map[string]any{
+				{"type": "aircraft", "color": "#faC81E", "icon": "Player", "x": px, "y": py, "dx": 1, "dy": 0},
+				{"type": "airfield", "color": "#174DFF", "icon": "none", "sx": af1x, "sy": af1y, "ex": af1x, "ey": af1y},
+				{"type": "airfield", "color": "#fa0C00", "icon": "none", "sx": af2x, "sy": af2y, "ex": af2x, "ey": af2y},
+			}
+			// Keep SPI on SAMP/T #01 for ticks 1..4
+			if tick <= 4 {
+				sx, sy := toNorm(34.60, -9.00)
+				objs = append(objs, map[string]any{"type": "point_of_interest", "color": "#fa0C00", "icon": "point_of_interest", "x": sx, "y": sy})
+			}
+			// Spot enemy SAM #01 live on tick 1..4
+			if tick <= 4 {
+				ex, ey := toNorm(34.60, -9.00)
+				objs = append(objs, map[string]any{"type": "ground_model", "color": "#fa0C00", "icon": "SAM", "x": ex, "y": ey})
+			}
+			// Spot enemy SAM #02 live on tick 1..4, then vanish on ticks 5 & 6 (no SPI needed!)
+			if tick <= 4 {
+				ex2, ey2 := toNorm(13.90, 9.60)
+				objs = append(objs, map[string]any{"type": "ground_model", "color": "#fa0C00", "icon": "Radar", "x": ex2, "y": ey2})
+			}
+			_ = json.NewEncoder(w).Encode(objs)
+		case "/hudmsg":
+			var dmg []map[string]any
+			switch {
+			case tick == 2:
+				dmg = []map[string]any{
+					{"id": 101, "time": 300, "msg": `StrikerZero (Su-30SM2) destroyed FSAF SAMP/T (radar)`},
+				}
+			case tick == 4:
+				dmg = []map[string]any{
+					{"id": 102, "time": 310, "msg": `StrikerZero (Su-30SM2) destroyed FSAF SAMP/T (radar)`},
+				}
+			case tick == 6:
+				dmg = []map[string]any{
+					{"id": 103, "time": 340, "msg": `PilotAlpha (Su-30SM2) destroyed FSAF SAMP/T (radar)`},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": dmg})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{kamStd})
+
+	// Tick 1: both SAMP/T #01 and #02 spotted live -> alive
+	tick = 1
+	st1 := p.PollOnce(context.Background())
+	s1 := st1.SamStatuses["sam_sampt_01"]
+	if s1.Status != "alive" || s1.RadarsTotal != 2 || s1.LaunchersTotal != 4 || s1.CoverTotal != 2 || !s1.SpottedLive {
+		t.Fatalf("Tick 1 expected sam_sampt_01 alive (2R/4L/2C), got %+v", s1)
+	}
+
+	// Tick 2: 1st radar destroyed with SPI on SAMP/T #01 -> degraded (1/2 RDR)
+	tick = 2
+	st2 := p.PollOnce(context.Background())
+	s1 = st2.SamStatuses["sam_sampt_01"]
+	if s1.Status != "degraded" || s1.RadarsKilled != 1 {
+		t.Fatalf("Tick 2 expected sam_sampt_01 degraded (1/2 RDR), got %+v", s1)
+	}
+
+	// Tick 4: 2nd radar destroyed with SPI on SAMP/T #01 -> dead (2/2 RDR)
+	tick = 3
+	_ = p.PollOnce(context.Background())
+	tick = 4
+	st4 := p.PollOnce(context.Background())
+	s1 = st4.SamStatuses["sam_sampt_01"]
+	if s1.Status != "dead" || s1.RadarsKilled != 2 {
+		t.Fatalf("Tick 4 expected sam_sampt_01 dead (2/2 RDR), got %+v", s1)
+	}
+	if len(st4.SamSystemSummary) == 0 || st4.SamSystemSummary[0].System != "SAMP/T" || st4.SamSystemSummary[0].DeadCount != 1 || st4.SamSystemSummary[0].RadarsKilled != 2 {
+		t.Fatalf("Tick 4 unexpected SamSystemSummary: %+v", st4.SamSystemSummary)
+	}
+
+	// Tick 5-6: SAMP/T #02 radar blip vanishes with NO SPI -> attributed to SAMP/T #02 with high confidence!
+	tick = 5
+	_ = p.PollOnce(context.Background())
+	tick = 6
+	st6 := p.PollOnce(context.Background())
+	s2 := st6.SamStatuses["sam_sampt_02"]
+	if s2.Status != "degraded" || s2.RadarsKilled != 1 || s2.Confidence != "high" {
+		t.Fatalf("Tick 6 expected sam_sampt_02 degraded via vanished blip (high conf), got %+v", s2)
+	}
+	if len(st6.HudFeed) == 0 || st6.HudFeed[0].Component != "radar" || st6.HudFeed[0].SiteKey != "sam_sampt_02" {
+		t.Fatalf("Tick 6 unexpected HudFeed[0]: %+v", st6.HudFeed)
+	}
+}

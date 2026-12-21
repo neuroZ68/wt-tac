@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Skull,
   Sparkles,
+  Target,
   Terminal,
   Trash2,
   X,
@@ -66,6 +67,7 @@ export const StrategyDrawer: React.FC = () => {
   const aircraftCatalog = useTacStore((s) => s.aircraftCatalog);
   const aircraftPlaybook = useTacStore((s) => s.aircraftPlaybook);
   const replays = useTacStore((s) => s.replays);
+  const live = useTacStore((s) => s.live);
   const tab = useTacStore((s) => s.inspectorTab);
   const drawerOpen = useTacStore((s) => s.drawerOpen);
 
@@ -73,6 +75,7 @@ export const StrategyDrawer: React.FC = () => {
   const selectAirfield = useTacStore((s) => s.selectAirfield);
   const selectTarget = useTacStore((s) => s.selectTarget);
   const selectAircraft = useTacStore((s) => s.selectAircraft);
+  const startPoiGuide = useTacStore((s) => s.startPoiGuide);
   const fetchAircraftPlaybook = useTacStore((s) => s.fetchAircraftPlaybook);
   const toggleKilled = useTacStore((s) => s.toggleKilled);
   const toggleLayer = useTacStore((s) => s.toggleLayer);
@@ -392,9 +395,17 @@ export const StrategyDrawer: React.FC = () => {
                       <span className="font-bold text-sm truncate" style={{ color: killedSet.has(selectedTarget.key) ? '#94a3b8' : 'var(--text)' }}>
                         {selectedTarget.lbl}
                       </span>
-                      {killedSet.has(selectedTarget.key) && (
+                      {killedSet.has(selectedTarget.key) ? (
                         <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-500/20 text-red-300 uppercase">Dead</span>
-                      )}
+                      ) : (() => {
+                        const st = live.inMatch ? live.samStatuses?.[selectedTarget.key] : undefined;
+                        if (!st) return null;
+                        if (st.status === 'hot') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-500/25 border border-red-400/60 text-red-200 uppercase">HOT ☠{st.kills}</span>;
+                        if (st.status === 'alive') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 uppercase">LIVE</span>;
+                        if (st.status === 'degraded') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 border border-amber-400/60 text-amber-200 uppercase">DMG {st.radarsKilled}/{st.radarsTotal}R</span>;
+                        if (st.status === 'dead') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-slate-500/25 text-slate-300 uppercase">DEAD</span>;
+                        return null;
+                      })()}
                     </div>
                     <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{selectedTarget.sub}</div>
                   </div>
@@ -412,10 +423,21 @@ export const StrategyDrawer: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {selectedTarget.kind === 'sam' && (
+                    <button
+                      onClick={() => startPoiGuide(selectedTarget.key)}
+                      title="Launch Precision POI Guidance Mode (auto-zooms onto radars first with bomb splash circle)"
+                      className="flex-1 py-1.5 px-2 rounded border text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer hover:brightness-115"
+                      style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
+                    >
+                      <Target className="w-3.5 h-3.5" />
+                      <span>Guide POI</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => toggleKilled(selectedTarget.key)}
-                    className="flex-1 py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer hover:brightness-110"
+                    className="flex-1 py-1.5 px-2 rounded border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer hover:brightness-110"
                     style={{
                       backgroundColor: killedSet.has(selectedTarget.key) ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
                       borderColor: killedSet.has(selectedTarget.key) ? '#10b981' : '#ef4444',
@@ -423,15 +445,15 @@ export const StrategyDrawer: React.FC = () => {
                     }}
                   >
                     {killedSet.has(selectedTarget.key) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Skull className="w-3.5 h-3.5" />}
-                    <span>{killedSet.has(selectedTarget.key) ? 'Restore Active' : 'Mark Destroyed'}</span>
+                    <span>{killedSet.has(selectedTarget.key) ? 'Restore' : 'Mark Dead'}</span>
                   </button>
                   <button
                     onClick={() => setCamera(selectedTarget.x, selectedTarget.z, 24)}
-                    className="px-3 py-1.5 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
+                    className="px-2.5 py-1.5 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
                     style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
-                    <span>24× Pad</span>
+                    <span>24×</span>
                   </button>
                 </div>
 
@@ -562,7 +584,18 @@ export const StrategyDrawer: React.FC = () => {
                       }}
                     >
                       <div className="min-w-0">
-                        <div className={`font-semibold text-[11px] truncate ${dead ? 'line-through' : ''}`}>{it.lbl}</div>
+                        <div className="flex items-center gap-1">
+                          <span className={`font-semibold text-[11px] truncate ${dead ? 'line-through' : ''}`}>{it.lbl}</span>
+                          {!it.isAf && live.inMatch && (() => {
+                            const st = live.samStatuses?.[it.key];
+                            if (!st) return null;
+                            if (st.status === 'hot') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-red-500/25 text-red-300 shrink-0">HOT</span>;
+                            if (st.status === 'alive') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-emerald-500/20 text-emerald-300 shrink-0">LIVE</span>;
+                            if (st.status === 'degraded') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-amber-500/20 text-amber-200 shrink-0">DMG</span>;
+                            if (st.status === 'dead') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-slate-500/25 text-slate-300 shrink-0">DEAD</span>;
+                            return null;
+                          })()}
+                        </div>
                         <div className="text-[9px] truncate" style={{ color: 'var(--muted)' }}>{it.sub}</div>
                       </div>
                       <span className="font-mono-tac text-[10px] text-amber-300 shrink-0">{it.g}-KP{it.kp}</span>

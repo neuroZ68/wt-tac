@@ -23,6 +23,7 @@ export const LiveView: React.FC = () => {
   const setMap = useTacStore((s) => s.setMap);
   const setCamera = useTacStore((s) => s.setCamera);
   const selectTarget = useTacStore((s) => s.selectTarget);
+  const startPoiGuide = useTacStore((s) => s.startPoiGuide);
   const toggleLayer = useTacStore((s) => s.toggleLayer);
   const ui = useTacStore((s) => s.ui);
 
@@ -60,6 +61,17 @@ export const LiveView: React.FC = () => {
       (a, b) => b.kills * 10 + b.intercepts - (a.kills * 10 + a.intercepts) || b.lastTimeSec - a.lastTimeSec,
     );
   }, [live.hotSams]);
+
+  const samStatusList = useMemo(() => {
+    if (!live.samStatuses) return [];
+    const rank: Record<string, number> = { hot: 0, alive: 1, degraded: 2, unknown: 3, dead: 4 };
+    return Object.values(live.samStatuses).sort((a, b) => {
+      const ra = rank[a.status] ?? 3;
+      const rb = rank[b.status] ?? 3;
+      if (ra !== rb) return ra - rb;
+      return a.siteLabel.localeCompare(b.siteLabel);
+    });
+  }, [live.samStatuses]);
 
   const enemyTargets = useMemo(() => {
     if (!live.inMatch || !live.objects) return [];
@@ -319,6 +331,89 @@ export const LiveView: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Live Enemy SAM Liveness Grid (with 1-click Precision POI launch!) */}
+            {live.inMatch && samStatusList.length > 0 && (
+              <div
+                className="p-3.5 rounded-xl border space-y-3"
+                style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)' }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-cyan-300">
+                    <ShieldAlert className="w-4 h-4 text-emerald-400" />
+                    <span>Live Enemy SAM Liveness Tracker</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-mono-tac">
+                    {(live.samSystemSummary ?? []).map((sy) => (
+                      <span
+                        key={sy.system}
+                        className="px-2 py-0.5 rounded border"
+                        style={{ backgroundColor: 'var(--surface)', borderColor: sy.hotCount > 0 ? '#ef4444' : 'var(--border)' }}
+                      >
+                        <b className="text-white">{sy.system}</b>:{' '}
+                        {sy.hotCount > 0 && <span className="text-red-400">{sy.hotCount}H </span>}
+                        {sy.aliveCount > 0 && <span className="text-emerald-300">{sy.aliveCount}L </span>}
+                        {sy.deadCount > 0 && <span className="text-slate-400">{sy.deadCount}D </span>}
+                        {sy.radarsKilled > 0 && <span className="text-amber-300">-{sy.radarsKilled}R</span>}
+                        {sy.coverKilled > 0 && <span className="text-fuchsia-300"> -{sy.coverKilled}C</span>}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {samStatusList.map((ss) => {
+                    const col =
+                      ss.status === 'hot'
+                        ? { bdr: '#ef4444', bg: 'rgba(239,68,68,0.12)', lbl: 'HOT', txt: '#fecaca' }
+                        : ss.status === 'alive'
+                          ? { bdr: '#10b981', bg: 'rgba(16,185,129,0.12)', lbl: 'LIVE', txt: '#a7f3d0' }
+                          : ss.status === 'degraded'
+                            ? { bdr: '#f59e0b', bg: 'rgba(245,158,11,0.12)', lbl: 'DMG', txt: '#fde68a' }
+                            : ss.status === 'dead'
+                              ? { bdr: '#475569', bg: 'rgba(30,41,59,0.55)', lbl: 'DEAD', txt: '#94a3b8' }
+                              : { bdr: 'var(--border)', bg: 'var(--surface)', lbl: 'UNCONF', txt: '#94a3b8' };
+                    return (
+                      <div
+                        key={ss.siteKey}
+                        className="p-2.5 rounded-lg border flex flex-col gap-1.5"
+                        style={{ backgroundColor: col.bg, borderColor: col.bdr, opacity: ss.status === 'dead' ? 0.62 : 1 }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-xs font-extrabold truncate ${ss.status === 'dead' ? 'line-through text-slate-400' : 'text-white'}`}>
+                            {ss.siteLabel}
+                          </span>
+                          <span
+                            className="px-1.5 py-0.2 rounded font-mono-tac text-[9px] font-bold border shrink-0"
+                            style={{ backgroundColor: 'rgba(6,12,22,0.8)', borderColor: col.bdr, color: col.txt }}
+                          >
+                            {col.lbl}{ss.kills > 0 ? ` ☠${ss.kills}` : ''}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono-tac text-slate-300">
+                          {ss.grid} · RDR {Math.max(0, ss.radarsTotal - ss.radarsKilled)}/{ss.radarsTotal}
+                          {ss.launchersTotal > 0 && ` · TEL ${Math.max(0, ss.launchersTotal - ss.launchersKilled)}/${ss.launchersTotal}`}
+                        </div>
+                        <button
+                          onClick={() => {
+                            if (live.detectedMapId) {
+                              setMap(live.detectedMapId, Boolean(live.detectedMirror), live.detectedMyTeam || ui.myTeam);
+                            }
+                            if (!ui.layers.live8111) toggleLayer('live8111', true);
+                            startPoiGuide(ss.siteKey);
+                          }}
+                          className="mt-0.5 py-1 rounded border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer hover:brightness-125"
+                          style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
+                        >
+                          <Target className="w-3 h-3" />
+                          <span>Guide POI →</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Live /hudmsg SAM Battle Feed & Confirmed HOT SAM Sites */}
             {live.inMatch && (hotSamList.length > 0 || (live.hudFeed && live.hudFeed.length > 0)) && (
