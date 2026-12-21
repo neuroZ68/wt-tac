@@ -1,0 +1,14 @@
+# Frontend dependencies & incremental TS cache (recreatable via npm ci)
+web/node_modules/
+*.tsbuildinfo
+
+# OS / Editor / Temp files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.exe~
+
+# Personal local replay dumps & session notes (never publish to GitHub)
+decoded/
+HANDOFF.md

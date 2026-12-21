@@ -1,0 +1,119 @@
+{
+  "presets": [
+    {
+      "id": "rank-0-26",
+      "label": "1970 Early",
+      "rank": 0,
+      "rank_range": [
+        0,
+        26
+      ]
+    },
+    {
+      "id": "rank-27-27",
+      "label": "1970 Mid",
+      "rank": 27,
+      "rank_range": [
+        27,
+        27
+      ]
+    },
+    {
+      "id": "rank-28-30",
+      "label": "1970 Late",
+      "rank": 28,
+      "rank_range": [
+        28,
+        30
+      ]
+    },
+    {
+      "id": "rank-31-33",
+      "label": "1980 Early",
+      "rank": 31,
+      "rank_range": [
+        31,
+        33
+      ]
+    },
+    {
+      "id": "rank-34-34",
+      "label": "1980 Mid",
+      "rank": 34,
+      "rank_range": [
+        34,
+        34
+      ]
+    },
+    {
+      "id": "rank-35-36",
+      "label": "1980",
+      "rank": 35,
+      "rank_range": [
+        35,
+        36
+      ]
+    },
+    {
+      "id": "rank-37-38",
+      "label": "2010 1",
+      "rank": 37,
+      "rank_range": [
+        37,
+        38
+      ]
+    },
+    {
+      "id": "rank-39-39",
+      "label": "2010 2",
+      "rank": 39,
+      "rank_range": [
+        39,
+        39
+      ]
+    },
+    {
+      "id": "rank-40-50",
+      "label": "2018",
+      "rank": 40,
+      "rank_range": [
+        40,
+        50
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "standard",
+      "label": "Standard locations"
+    },
+    {
+      "id": "mirror",
+      "label": "Swapped locations"
+    },
+    {
+      "id": "city",
+      "label": "South Eastern City"
+    },
+    {
+      "id": "city_mirror",
+      "label": "South Eastern City \u2014 swapped locations"
+    },
+    {
+      "id": "kamchatka",
+      "label": "Kamchatka"
+    },
+    {
+      "id": "kamchatka_mirror",
+      "label": "Kamchatka \u2014 swapped locations"
+    },
+    {
+      "id": "northern_islands",
+      "label": "Northern Islands"
+    },
+    {
+      "id": "northern_islands_mirror",
+      "label": "Northern Islands \u2014 swapped locations"
+    }
+  ]
+}

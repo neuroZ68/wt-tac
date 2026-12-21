@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root,
+html.theme-tacview {
+  color-scheme: dark;
+  --bg: #040810;
+  --panel: #08101c;
+  --surface: #0d1829;
+  --surface-2: #122138;
+  --border: #1b3150;
+  --border-strong: #274875;
+  --text: #e6f1ff;
+  --muted: #7d96b8;
+  --accent: #00e5ff;
+  --accent-2: #39ff88;
+  --accent-soft: rgba(0, 229, 255, 0.14);
+  --danger: #ff4757;
+  --warn: #fbbf24;
+  --blufor: #38bdf8;
+  --redfor: #f87171;
+  --canvas-bg: #03070e;
+}
+
+html.theme-dark {
+  color-scheme: dark;
+  --bg: #0b0f17;
+  --panel: #111827;
+  --surface: #182234;
+  --surface-2: #1f2b40;
+  --border: #2a364c;
+  --border-strong: #3c4d6b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-2: #34d399;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --danger: #ef4444;
+  --warn: #facc15;
+  --blufor: #38bdf8;
+  --redfor: #f87171;
+  --canvas-bg: #070b12;
+}
+
+html.theme-light {
+  color-scheme: light;
+  --bg: #edf2f7;
+  --panel: #ffffff;
+  --surface: #f8fafc;
+  --surface-2: #e2e8f0;
+  --border: #cbd5e1;
+  --border-strong: #94a3b8;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #0284c7;
+  --accent-2: #059669;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --danger: #dc2626;
+  --warn: #d97706;
+  --blufor: #0284c7;
+  --redfor: #dc2626;
+  --canvas-bg: #dbe4ee;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.font-mono-tac {
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom tactical scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}

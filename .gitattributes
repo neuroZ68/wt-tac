@@ -1,0 +1,7 @@
+# Keep Linux/macOS shell scripts strictly LF and Windows batch files CRLF in ZIP downloads
+*.sh text eol=lf
+*.desktop text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+dist/wt-tac-linux-amd64 binary
+dist/wt-tac.exe binary

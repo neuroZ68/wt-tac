@@ -1,0 +1,995 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Cpu,
+  Crosshair,
+  Database,
+  Eye,
+  EyeOff,
+  Layers,
+  Maximize2,
+  Plane,
+  Search,
+  ShieldCheck,
+  Skull,
+  Sparkles,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useTacStore } from '../store/useTacStore';
+import type { AircraftProfile, NEMapBundle, UnitSpec } from '../types';
+import { AgentWidgetDock } from './AgentWidgetDock';
+import { LayerManager } from './LayerManager';
+import { keypadLabel, resolveMapAssetUrls } from '../utils/tactical';
+
+const NATIONS = [
+  { id: 'all', label: 'All' },
+  { id: 'usa', label: 'USA' },
+  { id: 'ussr', label: 'USSR' },
+  { id: 'germany', label: 'GER' },
+  { id: 'britain', label: 'UK' },
+  { id: 'japan', label: 'JPN' },
+  { id: 'china', label: 'CHN' },
+  { id: 'italy', label: 'ITA' },
+  { id: 'france', label: 'FRA' },
+  { id: 'sweden', label: 'SWE' },
+  { id: 'israel', label: 'ISR' },
+];
+
+const BR_BRACKETS = [
+  { id: 'all', label: 'All 9.7+', min: 9.7, max: 99 },
+  { id: '9.7', label: '9.7–10.7', min: 9.7, max: 10.7 },
+  { id: '11.0', label: '11.0–12.3', min: 11.0, max: 12.3 },
+  { id: '12.7', label: '12.7–13.7', min: 12.7, max: 13.7 },
+  { id: '14.0', label: '14.0+', min: 14.0, max: 99 },
+];
+
+function suitabilityBadge(lvl?: string) {
+  if (lvl === 'optimal') return { bg: 'rgba(16, 185, 129, 0.16)', border: '#10b981', text: '#6ee7b7', label: 'Optimal' };
+  if (lvl === 'viable') return { bg: 'rgba(56, 189, 248, 0.16)', border: '#38bdf8', text: '#7dd3fc', label: 'Viable' };
+  return { bg: 'rgba(245, 158, 11, 0.16)', border: '#f59e0b', text: '#fcd34d', label: 'High Risk' };
+}
+
+const padImgCache = new Map<string, HTMLImageElement>();
+
+export const StrategyDrawer: React.FC = () => {
+  const ui = useTacStore((s) => s.ui);
+  const mapBundles = useTacStore((s) => s.mapBundles);
+  const specs = useTacStore((s) => s.specs);
+  const aircraftCatalog = useTacStore((s) => s.aircraftCatalog);
+  const aircraftPlaybook = useTacStore((s) => s.aircraftPlaybook);
+  const replays = useTacStore((s) => s.replays);
+  const tab = useTacStore((s) => s.inspectorTab);
+  const drawerOpen = useTacStore((s) => s.drawerOpen);
+
+  const setInspectorTab = useTacStore((s) => s.setInspectorTab);
+  const selectAirfield = useTacStore((s) => s.selectAirfield);
+  const selectTarget = useTacStore((s) => s.selectTarget);
+  const selectAircraft = useTacStore((s) => s.selectAircraft);
+  const fetchAircraftPlaybook = useTacStore((s) => s.fetchAircraftPlaybook);
+  const toggleKilled = useTacStore((s) => s.toggleKilled);
+  const toggleLayer = useTacStore((s) => s.toggleLayer);
+  const setCamera = useTacStore((s) => s.setCamera);
+  const setHoveredTargetKey = useTacStore((s) => s.setHoveredTargetKey);
+  const clearPlan = useTacStore((s) => s.clearPlan);
+  const setMcpModalOpen = useTacStore((s) => s.setMcpModalOpen);
+  const addToast = useTacStore((s) => s.addToast);
+  const dispatch = useTacStore((s) => s.dispatch);
+
+  const [padSpanM, setPadSpanM] = useState<1200 | 3000 | 6000>(3000);
+  const [padTick, setPadTick] = useState(0);
+  const [dirFilter, setDirFilter] = useState<'sams' | 'aews' | 'bases' | 'ships' | 'airfields'>('sams');
+  const [dirQuery, setDirQuery] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [acQuery, setAcQuery] = useState('');
+  const [acNation, setAcNation] = useState('all');
+  const [acBracket, setAcBracket] = useState('all');
+  const [playbookOpen, setPlaybookOpen] = useState(false);
+  const [specsMode, setSpecsMode] = useState<'units' | 'aircraft'>('units');
+  const [specFilter, setSpecFilter] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  const padCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const bundle: NEMapBundle | undefined =
+    mapBundles[`${ui.mapId}:${ui.mirror ? 'mirror' : 'std'}`] ??
+    mapBundles[`${ui.mapId}:std`];
+
+  const assets = useMemo(() => resolveMapAssetUrls(bundle, ui.mapId), [bundle, ui.mapId]);
+  const killedSet = useMemo(() => new Set(ui.killedIds), [ui.killedIds]);
+
+  const selectedAircraft = useMemo(
+    () => aircraftCatalog.find((a) => a.id === ui.selectedAircraftId) ?? null,
+    [aircraftCatalog, ui.selectedAircraftId],
+  );
+
+  useEffect(() => {
+    if (ui.selectedAircraftId) {
+      void fetchAircraftPlaybook(ui.selectedAircraftId);
+    }
+  }, [ui.selectedAircraftId, fetchAircraftPlaybook]);
+
+  const recentReplayCrafts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: AircraftProfile[] = [];
+    for (const r of replays) {
+      for (const c of r.summary?.crafts ?? []) {
+        const key = c.toLowerCase();
+        if (seen.has(key)) continue;
+        const found = aircraftCatalog.find((a) => a.id === key || a.name.toLowerCase() === key);
+        if (found) {
+          seen.add(key);
+          list.push(found);
+          if (list.length >= 5) return list;
+        }
+      }
+    }
+    return list;
+  }, [replays, aircraftCatalog]);
+
+  const filteredAircraft = useMemo(() => {
+    const q = acQuery.trim().toLowerCase();
+    const brRange = BR_BRACKETS.find((b) => b.id === acBracket) ?? BR_BRACKETS[0];
+    return aircraftCatalog.filter((a) => {
+      if (acNation !== 'all' && a.nation !== acNation) return false;
+      if (a.br + 0.01 < brRange.min || a.br - 0.01 > brRange.max) return false;
+      if (!q) return true;
+      const hay = `${a.id} ${a.name} ${a.shortName} ${a.nation} ${(a.tags ?? []).join(' ')}`.toLowerCase();
+      if (hay.includes(q)) return true;
+      return a.weapons.some((w) => w.examples?.some((ex) => ex.toLowerCase().includes(q)));
+    });
+  }, [aircraftCatalog, acQuery, acNation, acBracket]);
+
+  const allTargets = useMemo(() => {
+    if (!bundle) return [];
+    const sams = (bundle.sams ?? [])
+      .filter((s) => s.team !== ui.myTeam)
+      .map((s) => ({ key: s.key, lbl: s.lbl, sub: `${s.sys} · ${s.cov}`, g: s.g, kp: s.kp, x: s.x, z: s.z, elev: s.y, kind: 'sam' as const, sam: s, detail: `Range ${s.rangeKm > 0 ? s.rangeKm.toFixed(0) : s.isLong ? 45 : 18} km · Cover: ${s.cov}` }));
+    const aews = (bundle.aews ?? [])
+      .filter((a) => a.team !== ui.myTeam)
+      .map((a) => ({ key: a.key, lbl: a.lbl, sub: a.cls, g: a.g, kp: a.kp, x: a.x, z: a.z, elev: a.y, kind: 'aew' as const, detail: 'Early Warning Radar · 150–200 km detection' }));
+    const bases = (bundle.bases ?? [])
+      .filter((b) => b.team !== ui.myTeam)
+      .map((b) => ({ key: b.key, lbl: b.lbl, sub: `${b.kind} · AA: ${b.aa}`, g: b.g, kp: b.kp, x: b.x, z: b.z, elev: b.y, kind: 'base' as const, detail: `Defenses: ${b.aa}` }));
+    const ships = (bundle.ships ?? [])
+      .filter((sh) => sh.team !== ui.myTeam)
+      .map((sh) => ({ key: sh.key, lbl: sh.name, sub: `${sh.role} · ${sh.rangeKm.toFixed(0)} km AA`, g: sh.g, kp: sh.kp, x: sh.x, z: sh.z, elev: 0, kind: 'ship' as const, detail: `Class: ${sh.cls}` }));
+    return [...sams, ...aews, ...bases, ...ships];
+  }, [bundle, ui.myTeam]);
+
+  const selectedTarget = useMemo(
+    () => allTargets.find((t) => t.key === ui.selectedTargetKey) ?? allTargets[0] ?? null,
+    [allTargets, ui.selectedTargetKey],
+  );
+
+  // Match datamined unit spec for selected SAM / Ship / AEW
+  const matchedSpec: UnitSpec | null = useMemo(() => {
+    if (!selectedTarget) return null;
+    const vals = Object.values(specs);
+    if (vals.length === 0) return null;
+    const tok = (selectedTarget.kind === 'sam' && selectedTarget.sam ? selectedTarget.sam.sys : selectedTarget.sub).toLowerCase();
+    return (
+      vals.find((sp) => tok.includes('samp') && sp.unit_class.includes('samp_t')) ??
+      vals.find((sp) => tok.includes('buk') && sp.unit_class.includes('buk')) ??
+      vals.find((sp) => tok.includes('s-300') && sp.unit_class.includes('s_300')) ??
+      vals.find((sp) => tok.includes('patriot') && sp.unit_class.includes('m901')) ??
+      vals.find((sp) => tok.includes('pantsir') && sp.unit_class.includes('pantsyr')) ??
+      vals.find((sp) => tok.includes('type 03') && sp.unit_class.includes('chusam')) ??
+      vals.find((sp) => sp.display_name && tok.includes(sp.display_name.toLowerCase())) ??
+      null
+    );
+  }, [selectedTarget, specs]);
+
+  // Render Local Pad Blueprint Canvas (1.2k / 3k / 6k span)
+  useEffect(() => {
+    if (!drawerOpen || tab !== 'inspect') return;
+    const canvas = padCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = 320;
+    const h = 210;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = '#070c16';
+    ctx.fillRect(0, 0, w, h);
+
+    if (!selectedTarget) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Click any site on the map to inspect', 52, h / 2);
+      ctx.restore();
+      return;
+    }
+
+    const spanKm = padSpanM / 1000;
+    const half = spanKm / 2;
+    const pxPerKm = Math.min(w, h) / spanKm;
+    const toPx = (wx: number, wz: number): [number, number] => [
+      w / 2 + (wx - selectedTarget.x) * pxPerKm,
+      h / 2 - (wz - selectedTarget.z) * pxPerKm,
+    ];
+
+    const img = padImgCache.get(assets.imageUrl);
+    if (img && img.complete && img.naturalWidth > 0) {
+      const srcX = ((selectedTarget.x - half - assets.minKm) / assets.spanKm) * img.naturalWidth;
+      const srcY = ((assets.minKm + assets.spanKm - (selectedTarget.z + half)) / assets.spanKm) * img.naturalHeight;
+      const srcW = (spanKm / assets.spanKm) * img.naturalWidth;
+      const srcH = (spanKm / assets.spanKm) * img.naturalHeight;
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, w / 2 - half * pxPerKm, h / 2 - half * pxPerKm, spanKm * pxPerKm, spanKm * pxPerKm);
+    } else if (assets.imageUrl && !img) {
+      const im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.onload = () => setPadTick((t) => t + 1);
+      im.src = assets.imageUrl;
+      padImgCache.set(assets.imageUrl, im);
+    }
+
+    // Crosshair
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
+    ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    if (selectedTarget.kind === 'sam' && selectedTarget.sam?.subs) {
+      if (ui.layers.padSplash) {
+        const spR = 0.065 * pxPerKm;
+        const dice: [number, number][] = [[0, 0], [-0.085, 0.085], [0.085, 0.085], [-0.085, -0.085], [0.085, -0.085]];
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.16)';
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+        ctx.setLineDash([2, 2]);
+        for (const [ox, oz] of dice) {
+          const [px, py] = toPx(selectedTarget.x + ox, selectedTarget.z + oz);
+          ctx.beginPath(); ctx.arc(px, py, spR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+      let ci = 0;
+      for (const sub of selectedTarget.sam.subs) {
+        const [ux, uy] = toPx(selectedTarget.x + sub.dxM / 1000, selectedTarget.z + sub.dzM / 1000);
+        if (sub.role === 'C') {
+          ci++;
+          ctx.fillStyle = '#e879f9'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(ux, uy - 5); ctx.lineTo(ux + 5, uy); ctx.lineTo(ux, uy + 5); ctx.lineTo(ux - 5, uy); ctx.closePath();
+          ctx.fill(); ctx.stroke();
+          ctx.font = '700 9px monospace'; ctx.fillStyle = '#f5d0fe'; ctx.fillText(`C${ci}`, ux + 7, uy + 3);
+        } else if (sub.role === 'T' || sub.role === 'S') {
+          ctx.fillStyle = sub.role === 'T' ? '#facc15' : '#38bdf8';
+          ctx.beginPath(); ctx.moveTo(ux, uy - 5.5); ctx.lineTo(ux + 5, uy + 4.5); ctx.lineTo(ux - 5, uy + 4.5); ctx.closePath();
+          ctx.fill();
+          ctx.font = '700 9px monospace'; ctx.fillStyle = sub.role === 'T' ? '#fef08a' : '#bae6fd';
+          ctx.fillText(sub.role, ux + 7, uy + 3);
+        } else {
+          ctx.fillStyle = '#ef4444'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.8;
+          ctx.fillRect(ux - 3.5, uy - 3.5, 7, 7); ctx.strokeRect(ux - 3.5, uy - 3.5, 7, 7);
+        }
+      }
+    } else {
+      ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(w / 2, h / 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Scale label
+    ctx.fillStyle = 'rgba(5, 10, 18, 0.8)';
+    ctx.fillRect(6, 6, 92, 16);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 9px monospace';
+    ctx.fillText(`${(padSpanM / 1000).toFixed(1)} km span`, 11, 17);
+    ctx.restore();
+  }, [drawerOpen, tab, selectedTarget, padSpanM, assets, ui.layers.padSplash, padTick]);
+
+  const handleCopyBriefPrompt = () => {
+    const mapLabel = bundle?.label ?? ui.mapId;
+    const side = ui.myTeam === 2 ? 'BLUFOR' : 'REDFOR';
+    const jet = selectedAircraft ? `${selectedAircraft.name} (BR ${selectedAircraft.br.toFixed(1)}, id: ${selectedAircraft.id})` : 'suggest best jet for this mission';
+    const tgt = selectedTarget ? `${selectedTarget.lbl} (${selectedTarget.g}-KP${selectedTarget.kp}, key: ${selectedTarget.key})` : 'best high-value enemy target';
+    const killed = ui.killedIds.length > 0 ? ui.killedIds.join(', ') : 'none';
+    const prompt = [
+      `Plan a Nuclear Escalation sortie on ${mapLabel}${ui.mirror ? ' (Mirror)' : ''} as ${side} using WT-TAC MCP.`,
+      `Aircraft: ${jet}`,
+      `Target: ${tgt}`,
+      `Already destroyed: ${killed}`,
+      `Steps: Inspect map intel (ne_get_map_intel), unit specs (ne_get_unit_specs), and aircraft capabilities (aircraft_catalog). Verify terrain ridges, elevation, SHORAD crossings, and weapon sightlines with ne_audit_threat_los. Then publish YOUR authored route live onto the map via map_publish_route.`,
+    ].join('\n');
+    void navigator.clipboard?.writeText(prompt);
+    setCopiedPrompt(true);
+    addToast({ title: 'AI Briefing Prompt Copied', message: 'Paste into Antigravity, Claude Code, or Codex.', level: 'success' });
+    window.setTimeout(() => setCopiedPrompt(false), 2000);
+  };
+
+  if (!drawerOpen) return null;
+
+  const plan = ui.activePlan;
+  const widgetCount = Object.keys(ui.customWidgets).length;
+  const specEntries = Object.values(specs).filter((sp) => {
+    if (!specFilter.trim()) return true;
+    const q = specFilter.toLowerCase();
+    return sp.unit_class.toLowerCase().includes(q) || (sp.display_name ?? '').toLowerCase().includes(q) || sp.unit_type.toLowerCase().includes(q);
+  });
+
+  const directoryItems = (() => {
+    if (!bundle) return [];
+    const q = dirQuery.trim().toLowerCase();
+    if (dirFilter === 'airfields') {
+      return (bundle.airfields ?? [])
+        .filter((a) => !q || `${a.lbl} ${a.g}`.toLowerCase().includes(q))
+        .map((a) => ({ key: a.id, isAf: true, lbl: a.lbl, sub: `${a.team === ui.myTeam ? 'Friendly' : 'Enemy'}${a.car ? ' · Carrier' : ''}`, g: a.g, kp: a.kp, x: a.x, z: a.z }));
+    }
+    return allTargets
+      .filter((t) => {
+        if (dirFilter === 'sams' && t.kind !== 'sam') return false;
+        if (dirFilter === 'aews' && t.kind !== 'aew') return false;
+        if (dirFilter === 'bases' && t.kind !== 'base') return false;
+        if (dirFilter === 'ships' && t.kind !== 'ship') return false;
+        if (!q) return true;
+        return `${t.lbl} ${t.sub} ${t.g}-kp${t.kp}`.toLowerCase().includes(q);
+      })
+      .map((t) => ({ key: t.key, isAf: false, lbl: t.lbl, sub: t.sub, g: t.g, kp: t.kp, x: t.x, z: t.z }));
+  })();
+
+  return (
+    <aside
+      className="w-[360px] shrink-0 h-full border-l flex flex-col overflow-hidden z-20"
+      style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+    >
+      {/* Clean 4-Tab Bar */}
+      <div className="p-2 border-b shrink-0" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+        <div className="grid grid-cols-4 gap-1 text-[11px]">
+          {(
+            [
+              { id: 'inspect', label: 'Inspect', icon: <Crosshair className="w-3.5 h-3.5" /> },
+              { id: 'ai', label: widgetCount > 0 ? `AI (${widgetCount})` : 'AI Brief', icon: <Sparkles className="w-3.5 h-3.5" /> },
+              { id: 'layers', label: 'Layers', icon: <Layers className="w-3.5 h-3.5" /> },
+              { id: 'specs', label: 'Specs', icon: <Database className="w-3.5 h-3.5" /> },
+            ] as { id: 'inspect' | 'ai' | 'layers' | 'specs'; label: string; icon: React.ReactNode }[]
+          ).map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setInspectorTab(t.id)}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-md border font-semibold cursor-pointer transition"
+                style={{
+                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--panel)',
+                  borderColor: active ? 'var(--accent)' : 'var(--border)',
+                  color: active ? 'var(--accent)' : 'var(--muted)',
+                }}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tab Content */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+        {/* === TAB 1: INSPECT (Selected Site Dossier + Directory) === */}
+        {tab === 'inspect' && (
+          <>
+            {selectedTarget && (
+              <div
+                className="p-2.5 rounded-lg border space-y-2"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-sm truncate" style={{ color: killedSet.has(selectedTarget.key) ? '#94a3b8' : 'var(--text)' }}>
+                        {selectedTarget.lbl}
+                      </span>
+                      {killedSet.has(selectedTarget.key) && (
+                        <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-500/20 text-red-300 uppercase">Dead</span>
+                      )}
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{selectedTarget.sub}</div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(`${selectedTarget.g}-KP${selectedTarget.kp}`);
+                      addToast({ title: 'Copied Grid-KP', message: `${selectedTarget.g}-KP${selectedTarget.kp}`, level: 'info' });
+                    }}
+                    className="px-2 py-1 rounded border text-[10px] font-mono-tac font-bold text-amber-300 cursor-pointer hover:brightness-110 shrink-0 flex items-center gap-1"
+                    style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+                    title="Click to copy WT Grid-KP"
+                  >
+                    <span>{selectedTarget.g}-KP{selectedTarget.kp}</span>
+                    <Copy className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => toggleKilled(selectedTarget.key)}
+                    className="flex-1 py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer hover:brightness-110"
+                    style={{
+                      backgroundColor: killedSet.has(selectedTarget.key) ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                      borderColor: killedSet.has(selectedTarget.key) ? '#10b981' : '#ef4444',
+                      color: killedSet.has(selectedTarget.key) ? '#6ee7b7' : '#fca5a5',
+                    }}
+                  >
+                    {killedSet.has(selectedTarget.key) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Skull className="w-3.5 h-3.5" />}
+                    <span>{killedSet.has(selectedTarget.key) ? 'Restore Active' : 'Mark Destroyed'}</span>
+                  </button>
+                  <button
+                    onClick={() => setCamera(selectedTarget.x, selectedTarget.z, 24)}
+                    className="px-3 py-1.5 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
+                    style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>24× Pad</span>
+                  </button>
+                </div>
+
+                {/* Local Pad Blueprint Canvas */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Pad Blueprint</span>
+                    <div className="flex items-center gap-1">
+                      {([1200, 3000, 6000] as const).map((sp) => (
+                        <button
+                          key={sp}
+                          onClick={() => setPadSpanM(sp)}
+                          className="px-1.5 py-0.5 rounded border font-mono-tac cursor-pointer"
+                          style={{
+                            backgroundColor: padSpanM === sp ? 'var(--accent-soft)' : 'var(--panel)',
+                            borderColor: padSpanM === sp ? 'var(--accent)' : 'var(--border)',
+                            color: padSpanM === sp ? 'var(--accent)' : 'var(--muted)',
+                          }}
+                        >
+                          {(sp / 1000).toFixed(1)}k
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <canvas
+                    ref={padCanvasRef}
+                    className="w-full rounded border block"
+                    style={{ borderColor: 'var(--border)', height: 210 }}
+                  />
+                  <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--muted)' }}>
+                    <span>
+                      <b className="text-amber-300">T</b> Trk · <b className="text-sky-300">S</b> Src · <b className="text-red-400">■</b> TEL · <b className="text-fuchsia-300">◆</b> Cov
+                    </span>
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input type="checkbox" checked={ui.layers.padSplash} onChange={() => toggleLayer('padSplash')} className="accent-emerald-400" />
+                      <span>65m Guide</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Inline Specs Summary */}
+                <div className="p-2 rounded border text-[10px] font-mono-tac space-y-1" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+                  <div className="flex justify-between">
+                    <span style={{ color: 'var(--muted)' }}>Coords ({keypadLabel(selectedTarget.kp)})</span>
+                    <span>{selectedTarget.x.toFixed(2)}, {selectedTarget.z.toFixed(2)} km · {Math.round(selectedTarget.elev)}m</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span style={{ color: 'var(--muted)' }}>Intel</span>
+                    <span className="truncate ml-2">{selectedTarget.detail}</span>
+                  </div>
+                  {matchedSpec && (
+                    <div className="grid grid-cols-3 gap-1 pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
+                      <div>Nom <b className="text-cyan-300">{(matchedSpec.nominal_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Max <b className="text-orange-300">{(matchedSpec.max_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Rld <b>{matchedSpec.reload_seconds.toFixed(1)}s</b></div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Compact Searchable Site Directory */}
+            <div className="p-2.5 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                  Map Directory ({directoryItems.length})
+                </span>
+                {ui.killedIds.length > 0 && (
+                  <button
+                    onClick={() => void dispatch('ne_mark_targets', { op: 'reset' })}
+                    className="text-[10px] text-amber-300 hover:underline cursor-pointer font-semibold"
+                  >
+                    Reset Dead ({ui.killedIds.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-1 text-[10px]">
+                {(['sams', 'aews', 'bases', 'ships', 'airfields'] as const).map((k) => {
+                  const active = dirFilter === k;
+                  return (
+                    <button
+                      key={k}
+                      onClick={() => setDirFilter(k)}
+                      className="flex-1 py-1 rounded border font-bold uppercase cursor-pointer"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--panel)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border)',
+                        color: active ? 'var(--accent)' : 'var(--muted)',
+                      }}
+                    >
+                      {k === 'airfields' ? 'AF' : k}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative">
+                <Search className="w-3 h-3 absolute left-2 top-2" style={{ color: 'var(--muted)' }} />
+                <input
+                  value={dirQuery}
+                  onChange={(e) => setDirQuery(e.target.value)}
+                  placeholder="Filter by name or grid (e.g. D4)..."
+                  className="w-full pl-6 pr-2 py-1 rounded border text-[11px] outline-none"
+                  style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                />
+              </div>
+
+              <div className="max-h-56 overflow-y-auto space-y-1">
+                {directoryItems.map((it) => {
+                  const isSel = it.isAf ? ui.selectedAfId === it.key : ui.selectedTargetKey === it.key;
+                  const dead = !it.isAf && killedSet.has(it.key);
+                  return (
+                    <button
+                      key={it.key}
+                      onMouseEnter={() => { if (!it.isAf) setHoveredTargetKey(it.key); }}
+                      onMouseLeave={() => setHoveredTargetKey(null)}
+                      onClick={() => {
+                        if (it.isAf) selectAirfield(it.key);
+                        else selectTarget(it.key);
+                        setCamera(it.x, it.z, Math.max(ui.camera.zoom, 3.0));
+                      }}
+                      className="w-full text-left p-1.5 rounded border flex items-center justify-between gap-2 cursor-pointer hover:brightness-110"
+                      style={{
+                        backgroundColor: isSel ? 'var(--accent-soft)' : 'var(--panel)',
+                        borderColor: isSel ? 'var(--accent)' : 'var(--border)',
+                        opacity: dead ? 0.55 : 1,
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className={`font-semibold text-[11px] truncate ${dead ? 'line-through' : ''}`}>{it.lbl}</div>
+                        <div className="text-[9px] truncate" style={{ color: 'var(--muted)' }}>{it.sub}</div>
+                      </div>
+                      <span className="font-mono-tac text-[10px] text-amber-300 shrink-0">{it.g}-KP{it.kp}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* === TAB 2: AI BRIEF (External-AI-Only Route Mapping Hub) === */}
+        {tab === 'ai' && (
+          <>
+            {/* Aircraft Context Card (302 BR 9.7-15.3+ Jets) */}
+            <div className="p-2.5 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] uppercase tracking-wider font-bold flex items-center gap-1" style={{ color: 'var(--muted)' }}>
+                  <Plane className="w-3 h-3 text-cyan-400" />
+                  <span>Aircraft Context (BR 9.7+)</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  {selectedAircraft && (
+                    <button
+                      onClick={() => selectAircraft('', 'auto')}
+                      className="px-1.5 py-0.5 rounded border text-[10px] cursor-pointer"
+                      style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setPickerOpen((v) => !v)}
+                    className="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                    style={{
+                      backgroundColor: pickerOpen ? 'var(--accent-soft)' : 'var(--panel)',
+                      borderColor: pickerOpen ? 'var(--accent)' : 'var(--border-strong)',
+                      color: pickerOpen ? 'var(--accent)' : 'var(--text)',
+                    }}
+                  >
+                    <span>{pickerOpen ? 'Close' : selectedAircraft ? 'Switch Jet' : `Browse (${aircraftCatalog.length})`}</span>
+                    {pickerOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                </div>
+              </div>
+
+              {selectedAircraft ? (
+                <div className="p-2 rounded border space-y-1.5" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-cyan-500/20 text-cyan-300 shrink-0">{selectedAircraft.nation}</span>
+                      <span className="font-bold truncate">{selectedAircraft.name}</span>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono-tac font-bold bg-amber-500/20 text-amber-300 shrink-0">BR {selectedAircraft.br.toFixed(1)}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1 text-[9px] font-mono-tac">
+                    <span className="px-1 py-0.5 rounded bg-slate-800 text-slate-300 uppercase">{selectedAircraft.roleClass} · {Math.round(selectedAircraft.maxSpeedKmh)} km/h</span>
+                    {selectedAircraft.hasRadar && <span className="px-1 py-0.5 rounded bg-sky-500/15 text-sky-300">Radar</span>}
+                    {selectedAircraft.hasRwr && <span className="px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300">RWR</span>}
+                    {selectedAircraft.hasTgp && <span className="px-1 py-0.5 rounded bg-purple-500/15 text-purple-300">TGP</span>}
+                    {selectedAircraft.hasCcrp && <span className="px-1 py-0.5 rounded bg-amber-500/15 text-amber-300">CCRP</span>}
+                    {selectedAircraft.hasFlares && <span className="px-1 py-0.5 rounded bg-teal-500/15 text-teal-300">CM</span>}
+                  </div>
+                  <div className="text-[10px] space-y-0.5 max-h-24 overflow-y-auto pt-1 border-t" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                    {selectedAircraft.weapons.map((w) => (
+                      <div key={w.kind} className="truncate">
+                        <b className="text-slate-200">{w.maxCount}×</b> {w.label}
+                        {w.examples?.length ? <span className="text-cyan-300/90"> · {w.examples.slice(0, 2).join(', ')}</span> : null}
+                      </div>
+                    ))}
+                  </div>
+                  {aircraftPlaybook && aircraftPlaybook.aircraft.id === selectedAircraft.id && (
+                    <div className="pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
+                      <button
+                        onClick={() => setPlaybookOpen((o) => !o)}
+                        className="w-full flex items-center justify-between text-[10px] font-semibold text-cyan-300 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1"><BookOpen className="w-3 h-3" /><span>BR Playbook &amp; Air RB Opening</span></span>
+                        {playbookOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </button>
+                      {playbookOpen && (
+                        <div className="mt-1 space-y-1 text-[10px] leading-snug" style={{ color: 'var(--muted)' }}>
+                          <div className="font-mono-tac text-cyan-200">{aircraftPlaybook.brBracket} · Climb {Math.round(aircraftPlaybook.climbAltM)}m</div>
+                          <div>{aircraftPlaybook.airRbOpening}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  onClick={() => setPickerOpen(true)}
+                  className="p-2 rounded border text-[11px] cursor-pointer hover:brightness-110 flex items-center justify-between"
+                  style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                >
+                  <span>Pick your jet for ruler speed &amp; AI briefing prompt</span>
+                  <Search className="w-3.5 h-3.5 text-cyan-400" />
+                </div>
+              )}
+
+              {!pickerOpen && recentReplayCrafts.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[9px] uppercase font-bold" style={{ color: 'var(--muted)' }}>Replays:</span>
+                  {recentReplayCrafts.map((rc) => (
+                    <button
+                      key={rc.id}
+                      onClick={() => selectAircraft(rc.id, 'auto')}
+                      className="px-1.5 py-0.5 rounded border text-[9px] font-semibold cursor-pointer"
+                      style={{
+                        backgroundColor: selectedAircraft?.id === rc.id ? 'var(--accent-soft)' : 'var(--panel)',
+                        borderColor: selectedAircraft?.id === rc.id ? 'var(--accent)' : 'var(--border)',
+                        color: selectedAircraft?.id === rc.id ? 'var(--accent)' : 'var(--text)',
+                      }}
+                    >
+                      {rc.shortName} ({rc.br.toFixed(1)})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {pickerOpen && (
+                <div className="p-2 rounded border space-y-2" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--accent)' }}>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2 top-2" style={{ color: 'var(--muted)' }} />
+                    <input
+                      value={acQuery}
+                      onChange={(e) => setAcQuery(e.target.value)}
+                      placeholder="Search A-10, Su-25, F-5, Tornado, J-16, F-35..."
+                      className="w-full pl-7 pr-6 py-1 rounded border text-[11px] outline-none"
+                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                    />
+                    {acQuery && <button onClick={() => setAcQuery('')} className="absolute right-1.5 top-1.5 cursor-pointer" style={{ color: 'var(--muted)' }}><X className="w-3.5 h-3.5" /></button>}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {NATIONS.map((n) => (
+                      <button
+                        key={n.id}
+                        onClick={() => setAcNation(n.id)}
+                        className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border cursor-pointer"
+                        style={{
+                          backgroundColor: acNation === n.id ? 'var(--accent-soft)' : 'var(--surface)',
+                          borderColor: acNation === n.id ? 'var(--accent)' : 'var(--border)',
+                          color: acNation === n.id ? 'var(--accent)' : 'var(--muted)',
+                        }}
+                      >
+                        {n.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {BR_BRACKETS.map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => setAcBracket(b.id)}
+                        className="px-1.5 py-0.5 rounded text-[9px] font-mono-tac font-bold border cursor-pointer"
+                        style={{
+                          backgroundColor: acBracket === b.id ? 'rgba(245,158,11,0.16)' : 'var(--surface)',
+                          borderColor: acBracket === b.id ? '#f59e0b' : 'var(--border)',
+                          color: acBracket === b.id ? '#fcd34d' : 'var(--muted)',
+                        }}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-1">
+                    {filteredAircraft.slice(0, 80).map((ac) => (
+                      <button
+                        key={ac.id}
+                        onClick={() => { selectAircraft(ac.id, 'auto'); setPickerOpen(false); }}
+                        className="w-full text-left p-1.5 rounded border cursor-pointer hover:brightness-110"
+                        style={{
+                          backgroundColor: ac.id === ui.selectedAircraftId ? 'var(--accent-soft)' : 'var(--surface)',
+                          borderColor: ac.id === ui.selectedAircraftId ? 'var(--accent)' : 'var(--border)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[11px] truncate"><span className="text-[9px] text-cyan-400 uppercase mr-1">{ac.nation.slice(0, 3)}</span>{ac.name}</span>
+                          <span className="font-mono-tac text-[10px] font-bold text-amber-300 shrink-0">{ac.br.toFixed(1)}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* External-AI Route Card (Empty Gate vs Published Plan) */}
+            {!plan ? (
+              <div
+                className="p-3.5 rounded-lg border space-y-3"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent)' }}
+              >
+                <div className="flex items-start gap-2.5">
+                  <div className="p-2 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 shrink-0">
+                    <Cpu className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="font-bold text-xs text-cyan-200">External AI Required for Routing</div>
+                    <p className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                      Built-in heuristic route generation is disabled. Tactical routes are authored by an external AI with deep War Thunder knowledge (Antigravity, Claude Code, or Codex) using MCP tool <code className="font-mono-tac text-cyan-300">map_publish_route</code> after auditing terrain ridges &amp; SAM LOS.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleCopyBriefPrompt}
+                    className="flex-1 py-2 rounded-md font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110"
+                    style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
+                  >
+                    {copiedPrompt ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedPrompt ? 'Copied Prompt!' : 'Copy Briefing Prompt'}</span>
+                  </button>
+                  <button
+                    onClick={() => setMcpModalOpen(true)}
+                    className="px-3 py-2 rounded-md border font-bold text-[11px] flex items-center gap-1 cursor-pointer hover:brightness-110"
+                    style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                  >
+                    <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>MCP</span>
+                  </button>
+                </div>
+
+                {ui.mcpLog.length > 0 && (
+                  <div className="pt-2 border-t text-[10px] font-mono-tac space-y-1" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                    <div className="uppercase font-bold text-[9px]">Recent MCP Activity</div>
+                    {ui.mcpLog.slice(0, 3).map((ev, i) => (
+                      <div key={i} className="truncate"><span className="text-cyan-300">{ev.tool}</span> · {ev.summary}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div
+                className="p-3 rounded-lg border space-y-2.5"
+                style={{ backgroundColor: 'var(--surface)', borderColor: '#10b981' }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold uppercase mb-1">
+                      <Cpu className="w-2.5 h-2.5" />
+                      <span>{plan.author || 'External AI · MCP'}</span>
+                    </div>
+                    <div className="font-bold text-sm text-cyan-200">{plan.title}</div>
+                    {plan.summary && <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{plan.summary}</div>}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => toggleLayer('route')}
+                      className="p-1.5 rounded border cursor-pointer"
+                      style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: ui.layers.route === false ? 'var(--muted)' : 'var(--accent)' }}
+                    >
+                      {ui.layers.route === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      onClick={() => clearPlan()}
+                      className="p-1.5 rounded border cursor-pointer hover:text-red-400"
+                      style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1 text-[10px] font-mono-tac">
+                  {plan.aircraftName && <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 font-bold">{plan.aircraftName}{plan.aircraftBr ? ` (${plan.aircraftBr.toFixed(1)})` : ''}</span>}
+                  {plan.loadoutLabel && <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200">{plan.loadoutLabel}</span>}
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{Math.round(plan.recAltM)}m · {Math.round(plan.recSpeedKmh)} km/h</span>
+                  {plan.suitability && (
+                    <span className="px-1.5 py-0.5 rounded border font-bold uppercase" style={{ backgroundColor: suitabilityBadge(plan.suitability).bg, borderColor: suitabilityBadge(plan.suitability).border, color: suitabilityBadge(plan.suitability).text }}>
+                      {suitabilityBadge(plan.suitability).label}
+                    </span>
+                  )}
+                </div>
+
+                {/* Deterministic Physics Audit */}
+                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-tac">
+                  <div className="p-1.5 rounded border text-center" style={{ backgroundColor: plan.audit.shoradCrossings === 0 ? 'rgba(52,211,153,0.14)' : 'rgba(239,68,68,0.14)', borderColor: plan.audit.shoradCrossings === 0 ? '#34d399' : '#ef4444', color: plan.audit.shoradCrossings === 0 ? '#6ee7b7' : '#fca5a5' }}>
+                    <div className="font-bold">{plan.audit.shoradCrossings} SHORAD</div>
+                    <div className="opacity-80">Crossings</div>
+                  </div>
+                  <div className="p-1.5 rounded border text-center" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+                    <div className="font-bold">{plan.audit.terrainMaskedPct.toFixed(0)}%</div>
+                    <div style={{ color: 'var(--muted)' }}>Masked</div>
+                  </div>
+                  <div className="p-1.5 rounded border text-center" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+                    <div className="font-bold">{plan.audit.minSamClearKm.toFixed(1)} km</div>
+                    <div style={{ color: 'var(--muted)' }}>Min Clear</div>
+                  </div>
+                </div>
+
+                {plan.audit.warnings?.map((w, i) => (
+                  <div key={i} className="flex items-start gap-1.5 p-1.5 rounded text-[11px] bg-amber-500/10 border border-amber-500/30 text-amber-200">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    Waypoints ({plan.waypoints.length}) · {plan.totalDistKm.toFixed(1)} km · TOF {Math.round(plan.missileTofSec)}s
+                  </div>
+                  <div className="space-y-1 max-h-48 overflow-y-auto">
+                    {plan.waypoints.map((wp) => (
+                      <button
+                        key={wp.index}
+                        onClick={() => setCamera(wp.x, wp.z, Math.max(3, ui.camera.zoom))}
+                        className="w-full text-left p-1.5 rounded border flex items-center justify-between gap-2 cursor-pointer hover:brightness-110"
+                        style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">{wp.index}. {wp.name} <span className="text-[9px] uppercase text-cyan-400">[{wp.phase}]</span></div>
+                          <div className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>{wp.grid} · HDG {Math.round(wp.hdgDeg)}° · {wp.legKm.toFixed(1)} km</div>
+                        </div>
+                        <div className="text-right font-mono-tac shrink-0">
+                          <div className="font-bold">{Math.round(wp.altM)}m</div>
+                          <div className="text-[9px]" style={{ color: 'var(--muted)' }}>SAM {wp.minSamKm.toFixed(1)}k</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {plan.steps && plan.steps.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--muted)' }}>
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>AI Cockpit Checklist</span>
+                    </div>
+                    <ol className="space-y-1 text-[11px] list-decimal list-inside">
+                      {plan.steps.map((st, idx) => <li key={idx} className="leading-snug">{st}</li>)}
+                    </ol>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <AgentWidgetDock />
+          </>
+        )}
+
+        {/* === TAB 3: LAYERS === */}
+        {tab === 'layers' && <LayerManager />}
+
+        {/* === TAB 4: SPECS (Ground/SAM/Ship + 302-Jet Aircraft DB) === */}
+        {tab === 'specs' && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-1 text-[11px]">
+              <button
+                onClick={() => setSpecsMode('units')}
+                className="py-1.5 rounded border font-bold cursor-pointer"
+                style={{
+                  backgroundColor: specsMode === 'units' ? 'var(--accent-soft)' : 'var(--surface)',
+                  borderColor: specsMode === 'units' ? 'var(--accent)' : 'var(--border)',
+                  color: specsMode === 'units' ? 'var(--accent)' : 'var(--muted)',
+                }}
+              >
+                SAM / Ship Specs
+              </button>
+              <button
+                onClick={() => setSpecsMode('aircraft')}
+                className="py-1.5 rounded border font-bold cursor-pointer"
+                style={{
+                  backgroundColor: specsMode === 'aircraft' ? 'var(--accent-soft)' : 'var(--surface)',
+                  borderColor: specsMode === 'aircraft' ? 'var(--accent)' : 'var(--border)',
+                  color: specsMode === 'aircraft' ? 'var(--accent)' : 'var(--muted)',
+                }}
+              >
+                Aircraft ({aircraftCatalog.length})
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={specFilter}
+              onChange={(e) => setSpecFilter(e.target.value)}
+              placeholder={specsMode === 'units' ? 'Filter SAMs/ships (pantsir, samp, halsey)...' : 'Filter jets (F-16, Su-30, A-10, J-16)...'}
+              className="w-full px-2.5 py-1.5 rounded border text-xs outline-none"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+            />
+
+            {specsMode === 'units' ? (
+              <div className="space-y-1.5">
+                {specEntries.slice(0, 60).map((sp) => (
+                  <div key={sp.unit_class} className="p-2 rounded border space-y-1" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold truncate">{sp.display_name || sp.unit_class}</span>
+                      <span className="text-[10px] font-mono-tac px-1 rounded" style={{ backgroundColor: 'var(--panel)', color: 'var(--accent)' }}>{sp.unit_type}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
+                      <div>Nom: <b className="text-slate-200">{(sp.nominal_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Max: <b className="text-slate-200">{(sp.max_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Spd: <b className="text-slate-200">{Math.round(sp.max_speed_kph)}</b></div>
+                      <div>Ch: <b className="text-slate-200">{sp.target_channels ?? '-'}</b></div>
+                      <div>Rld: <b className="text-slate-200">{sp.reload_seconds.toFixed(1)}s</b></div>
+                      <div>Ammo: <b className="text-slate-200">{sp.ammo_count}</b></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {aircraftCatalog
+                  .filter((a) => !specFilter.trim() || `${a.name} ${a.id} ${a.nation}`.toLowerCase().includes(specFilter.toLowerCase()))
+                  .slice(0, 80)
+                  .map((ac) => (
+                    <button
+                      key={ac.id}
+                      onClick={() => { selectAircraft(ac.id, 'auto'); setInspectorTab('ai'); }}
+                      className="w-full text-left p-2 rounded border space-y-1 cursor-pointer hover:brightness-110"
+                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold truncate"><span className="text-[9px] text-cyan-400 uppercase mr-1">{ac.nation.slice(0, 3)}</span>{ac.name}</span>
+                        <span className="font-mono-tac text-[10px] font-bold text-amber-300 shrink-0">BR {ac.br.toFixed(1)}</span>
+                      </div>
+                      <div className="text-[9px] font-mono-tac truncate" style={{ color: 'var(--muted)' }}>
+                        {ac.roleClass} · {Math.round(ac.maxSpeedKmh)} km/h · {ac.weapons.slice(0, 3).map((w) => `${w.maxCount}× ${w.examples?.[0] || w.kind}`).join(', ')}
+                      </div>
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

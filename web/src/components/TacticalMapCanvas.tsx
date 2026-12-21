@@ -1,0 +1,2267 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Crosshair,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Maximize2,
+  PanelRightClose,
+  PanelRightOpen,
+  RotateCcw,
+  Ruler,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { useTacStore } from '../store/useTacStore';
+import type { AirfieldSite, LiveObj, MapProbeResponse, NEMapBundle, SamSite } from '../types';
+import { renderCustomLayers, type CanvasHitItem } from '../utils/customLayers';
+import {
+  classifyLiveObj,
+  drawLiveRunway,
+  drawLiveUnitSymbol,
+  isAirCategory,
+  isShipCategory,
+  isWarehouseCategory,
+  liveUnitDisplayName,
+} from '../utils/liveSymbols';
+import {
+  computeZoomIconScale,
+  drawAewRadarSymbol,
+  drawAirfieldSymbol,
+  drawBaseSymbol,
+  drawGridAndKeypads,
+  drawPillLabel,
+  drawSamBatterySymbol,
+  drawShipSymbol,
+  type LabelBox,
+} from '../utils/mapRender';
+import {
+  compassHeading,
+  decodeLosCells,
+  formatGridKeypad,
+  keypadLabel,
+  kmToPx,
+  resolveMapAssetUrls,
+  screenToWorld,
+  worldToScreen,
+  type MapViewport,
+} from '../utils/tactical';
+
+interface RoadEntry {
+  name: string;
+  surface: string;
+  points: [number, number, number][]; // [xM, yM, zM]
+}
+
+interface ContextMenuState {
+  sx: number;
+  sy: number;
+  wx: number;
+  wz: number;
+  targetKey?: string;
+  targetLabel?: string;
+  afId?: string;
+}
+
+const MAPS: { id: string; label: string }[] = [
+  { id: 'city', label: 'Southeastern City' },
+  { id: 'archipelago', label: 'Archipelago' },
+  { id: 'kamchatka', label: 'Kamchatka' },
+  { id: 'northern_islands', label: 'Northern Islands' },
+];
+
+const LOS_ALT_PRESETS = [
+  { m: 100, label: '100m' },
+  { m: 500, label: '500m' },
+  { m: 1500, label: '1.5k' },
+  { m: 3000, label: '3k' },
+  { m: 6000, label: '6k' },
+];
+
+const imageCache = new Map<string, HTMLImageElement>();
+const roadCache = new Map<string, RoadEntry[]>();
+
+function loadCachedImage(url: string, onLoad: () => void): HTMLImageElement | null {
+  if (!url) return null;
+  const cached = imageCache.get(url);
+  if (cached) {
+    return cached.complete && cached.naturalWidth > 0 ? cached : null;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = onLoad;
+  img.src = url;
+  imageCache.set(url, img);
+  return null;
+}
+
+function resolveLiveHeadingRad(obj: LiveObj): number | null {
+  const dx = obj.dx ?? 0;
+  const dy = obj.dy ?? 0;
+  if (Math.hypot(dx, dy) > 1e-4) {
+    // Check dx/dy first because Go omits hdgDeg when heading is exactly 0° (due North).
+    return Math.atan2(dx, -dy);
+  }
+  if (typeof obj.hdgDeg === 'number' && Number.isFinite(obj.hdgDeg)) {
+    return (obj.hdgDeg * Math.PI) / 180;
+  }
+  return null;
+}
+
+function drawMovementVector(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  rad: number,
+  lenPx: number,
+  color: string,
+  isEnemy: boolean,
+) {
+  const ux = Math.sin(rad);
+  const uy = -Math.cos(rad);
+  const startOffset = 8;
+  const sx = ox + ux * startOffset;
+  const sy = oy + uy * startOffset;
+  const tx = ox + ux * (startOffset + lenPx);
+  const ty = oy + uy * (startOffset + lenPx);
+
+  ctx.save();
+  // Dark casing stroke for readability over bright terrain or water
+  ctx.strokeStyle = 'rgba(4, 8, 16, 0.85)';
+  ctx.lineWidth = isEnemy ? 4.4 : 3.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+
+  // Colored leader shaft
+  ctx.strokeStyle = color;
+  ctx.lineWidth = isEnemy ? 2.4 : 1.8;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+
+  // Perpendicular midpoint tick on enemy movement vectors
+  if (isEnemy && lenPx >= 22) {
+    const mx = ox + ux * (startOffset + lenPx * 0.5);
+    const my = oy + uy * (startOffset + lenPx * 0.5);
+    const px = -uy;
+    const py = ux;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(mx - px * 3.5, my - py * 3.5);
+    ctx.lineTo(mx + px * 3.5, my + py * 3.5);
+    ctx.stroke();
+  }
+
+  // Directional arrowhead at tip
+  const headLen = isEnemy ? 8.2 : 6.8;
+  const headW = isEnemy ? 4.8 : 3.9;
+  const bx = tx - ux * headLen;
+  const by = ty - uy * headLen;
+  const nx = -uy;
+  const ny = ux;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = 'rgba(4, 8, 16, 0.85)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(bx + nx * headW, by + ny * headW);
+  ctx.lineTo(bx - nx * headW, by - ny * headW);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function pickScaleBarKm(pxPerKm: number): { km: number; px: number; label: string } {
+  const ticks = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50];
+  let best = ticks[0];
+  for (const km of ticks) {
+    const px = km * pxPerKm;
+    if (px >= 56 && px <= 145) {
+      best = km;
+      break;
+    }
+    if (px < 56) best = km;
+  }
+  const px = Math.max(24, Math.min(180, best * pxPerKm));
+  return {
+    km: best,
+    px,
+    label: best < 1 ? `${Math.round(best * 1000)} m` : `${best} km`,
+  };
+}
+
+export const TacticalMapCanvas: React.FC = () => {
+  const ui = useTacStore((s) => s.ui);
+  const mapBundles = useTacStore((s) => s.mapBundles);
+  const losGrid = useTacStore((s) => s.losGrid);
+  const loadingLos = useTacStore((s) => s.loadingLos);
+  const live = useTacStore((s) => s.live);
+  const aircraftCatalog = useTacStore((s) => s.aircraftCatalog);
+  const rulerMode = useTacStore((s) => s.rulerMode);
+  const rulerCoords = useTacStore((s) => s.rulerCoords);
+  const drawerOpen = useTacStore((s) => s.drawerOpen);
+  const hoveredTargetKey = useTacStore((s) => s.hoveredTargetKey);
+
+  const setCamera = useTacStore((s) => s.setCamera);
+  const setMap = useTacStore((s) => s.setMap);
+  const toggleLayer = useTacStore((s) => s.toggleLayer);
+  const toggleKilled = useTacStore((s) => s.toggleKilled);
+  const clearPlan = useTacStore((s) => s.clearPlan);
+  const selectAirfield = useTacStore((s) => s.selectAirfield);
+  const selectTarget = useTacStore((s) => s.selectTarget);
+  const setRulerMode = useTacStore((s) => s.setRulerMode);
+  const setRulerCoords = useTacStore((s) => s.setRulerCoords);
+  const setDrawerOpen = useTacStore((s) => s.setDrawerOpen);
+  const setInspectorTab = useTacStore((s) => s.setInspectorTab);
+  const setHoveredTargetKey = useTacStore((s) => s.setHoveredTargetKey);
+  const probeMapPhysics = useTacStore((s) => s.probeMapPhysics);
+  const setReplayControl = useTacStore((s) => s.setReplayControl);
+  const setView = useTacStore((s) => s.setView);
+  const addToast = useTacStore((s) => s.addToast);
+
+  const isLiveWTMode = ui.mapId === 'live_wt';
+  const bundle: NEMapBundle | undefined = isLiveWTMode
+    ? undefined
+    : mapBundles[`${ui.mapId}:${ui.mirror ? 'mirror' : 'std'}`] ??
+      mapBundles[`${ui.mapId}:std`];
+
+  const assets = useMemo(() => {
+    if (isLiveWTMode) {
+      const span = live.mapSpanKm > 0 ? live.mapSpanKm : 131.072;
+      const min = live.mapSpanKm > 0 ? live.mapMinKm : -65.536;
+      const sig = encodeURIComponent(live.matchSignature || 'live');
+      return {
+        minKm: min,
+        spanKm: span,
+        imageUrl: `/api/live/map.img?sig=${sig}`,
+        topoUrl: '',
+        roadsUrl: '',
+      };
+    }
+    return resolveMapAssetUrls(bundle, ui.mapId);
+  }, [isLiveWTMode, live.mapMinKm, live.mapSpanKm, live.matchSignature, bundle, ui.mapId]);
+
+  const selectedAircraft = useMemo(
+    () => aircraftCatalog.find((a) => a.id === ui.selectedAircraftId) ?? null,
+    [aircraftCatalog, ui.selectedAircraftId],
+  );
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hitsRef = useRef<CanvasHitItem[]>([]);
+  const dragRef = useRef<{
+    mode: 'pan' | 'ruler' | null;
+    startX: number;
+    startY: number;
+    startCx: number;
+    startCz: number;
+    moved: boolean;
+  }>({ mode: null, startX: 0, startY: 0, startCx: 0, startCz: 0, moved: false });
+  const cursorProbeTimerRef = useRef<number | null>(null);
+  const rulerProbeTimerRef = useRef<number | null>(null);
+  const enemyTrailsRef = useRef<{ x: number; z: number; pts: [number, number][]; seenAt: number }[]>([]);
+  const lastLiveSigRef = useRef<string>('');
+
+  const [size, setSize] = useState({ w: 900, h: 700 });
+  const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio || 1, 3));
+  const [assetTick, setAssetTick] = useState(0);
+  const [cursorWorld, setCursorWorld] = useState<{ x: number; z: number } | null>(null);
+  const [cursorElevM, setCursorElevM] = useState<number | null>(null);
+  const [rulerProbe, setRulerProbe] = useState<MapProbeResponse | null>(null);
+  const [hovered, setHovered] = useState<{ x: number; y: number; item: CanvasHitItem } | null>(null);
+  const [legendOpen, setLegendOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+
+  // Smooth Follow-Ownship camera when liveFollowPlayer is ON
+  useEffect(() => {
+    if (!live.inMatch || !ui.layers.liveFollowPlayer) return;
+    if (!Number.isFinite(live.playerXKm) || !Number.isFinite(live.playerZKm)) return;
+    if (live.playerXKm === 0 && live.playerZKm === 0) return;
+    setCamera(live.playerXKm, live.playerZKm, Math.max(1.5, ui.camera.zoom));
+  }, [live.inMatch, live.playerXKm, live.playerZKm, ui.layers.liveFollowPlayer]);
+
+  // Update 3-second fading breadcrumb trails for enemy aircraft on live updates
+  useEffect(() => {
+    if (!live.inMatch) {
+      enemyTrailsRef.current = [];
+      lastLiveSigRef.current = '';
+      return;
+    }
+    if (live.matchSignature && live.matchSignature !== lastLiveSigRef.current) {
+      enemyTrailsRef.current = [];
+      lastLiveSigRef.current = live.matchSignature;
+    }
+    const now = Date.now();
+    const prev = enemyTrailsRef.current.filter((t) => now - t.seenAt < 6000);
+    const used = new Set<number>();
+    const next: { x: number; z: number; pts: [number, number][]; seenAt: number }[] = [];
+    for (const obj of live.objects ?? []) {
+      const { cat, side } = classifyLiveObj(obj);
+      if (side !== 'enemy' || !isAirCategory(cat)) continue;
+      const ox = typeof obj.xKm === 'number' ? obj.xKm : live.mapMinKm + obj.x * (live.mapSpanKm || 131.072);
+      const oz = typeof obj.zKm === 'number' ? obj.zKm : (live.mapMaxKm || 65.536) - obj.y * (live.mapSpanKm || 131.072);
+      let bestIdx = -1;
+      let bestD = 2.2;
+      for (let i = 0; i < prev.length; i++) {
+        if (used.has(i)) continue;
+        const d = Math.hypot(prev[i].x - ox, prev[i].z - oz);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        used.add(bestIdx);
+        const pts = [...prev[bestIdx].pts];
+        const lastPt = pts[pts.length - 1];
+        if (!lastPt || Math.hypot(lastPt[0] - ox, lastPt[1] - oz) > 0.08) {
+          pts.push([ox, oz]);
+          if (pts.length > 14) pts.shift();
+        }
+        next.push({ x: ox, z: oz, pts, seenAt: now });
+      } else {
+        next.push({ x: ox, z: oz, pts: [[ox, oz]], seenAt: now });
+      }
+    }
+    enemyTrailsRef.current = next;
+  }, [live.updatedAt, live.inMatch, live.matchSignature]);
+
+  // Bulletproof ResizeObserver + DPR sync
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const syncDims = () => {
+      const rect = el.getBoundingClientRect();
+      const nw = Math.round(rect.width);
+      const nh = Math.round(rect.height);
+      if (nw > 0 && nh > 0) {
+        setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+      }
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      setDpr((prev) => (Math.abs(prev - nextDpr) < 0.01 ? prev : nextDpr));
+    };
+    syncDims();
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const cr = entry.contentRect;
+        const nw = Math.round(cr.width);
+        const nh = Math.round(cr.height);
+        if (nw > 0 && nh > 0) {
+          setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+        }
+      }
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      setDpr((prev) => (Math.abs(prev - nextDpr) < 0.01 ? prev : nextDpr));
+    });
+    ro.observe(el);
+    window.addEventListener('resize', syncDims);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', syncDims);
+    };
+  }, []);
+
+  // Keyboard shortcuts (ignored when focused inside inputs/selects/textareas)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const k = e.key.toLowerCase();
+      if (k === 'escape') {
+        setCtxMenu(null);
+        setLegendOpen(false);
+        setRulerMode(false);
+        setRulerCoords(null);
+        setRulerProbe(null);
+      } else if (k === 'r') {
+        const next = !useTacStore.getState().rulerMode;
+        setRulerMode(next);
+        if (!next) {
+          setRulerCoords(null);
+          setRulerProbe(null);
+        }
+      } else if (k === 'l') {
+        toggleLayer('los');
+      } else if (k === 's') {
+        toggleLayer('rings');
+      } else if (k === 't') {
+        toggleLayer('topo');
+      } else if (k === 'g') {
+        toggleLayer('grid');
+      } else if (k === 'f') {
+        toggleLayer('liveFollowPlayer');
+      } else if (k === '0') {
+        setCamera(0, 0, 1.05);
+      } else if (k === '+' || k === '=') {
+        const c = useTacStore.getState().ui.camera;
+        setCamera(c.cx, c.cz, Math.min(140, c.zoom * 1.35));
+      } else if (k === '-') {
+        const c = useTacStore.getState().ui.camera;
+        setCamera(c.cx, c.cz, Math.max(1, c.zoom / 1.35));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setCamera, setRulerCoords, setRulerMode, toggleLayer]);
+
+  // Load vector roads JSON once per URL
+  useEffect(() => {
+    if (!ui.layers.roads || !assets.roadsUrl) return;
+    if (roadCache.has(assets.roadsUrl)) return;
+    fetch(assets.roadsUrl)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data)) {
+          roadCache.set(assets.roadsUrl, data as RoadEntry[]);
+          setAssetTick((t) => t + 1);
+        }
+      })
+      .catch(() => {});
+  }, [ui.layers.roads, assets.roadsUrl]);
+
+  // Physics probe for active Ruler segment
+  useEffect(() => {
+    if (!rulerCoords) {
+      setRulerProbe(null);
+      return;
+    }
+    const dist = Math.hypot(rulerCoords.x1 - rulerCoords.x0, rulerCoords.z1 - rulerCoords.z0);
+    if (dist < 0.25) return;
+    if (rulerProbeTimerRef.current !== null) window.clearTimeout(rulerProbeTimerRef.current);
+    rulerProbeTimerRef.current = window.setTimeout(() => {
+      void probeMapPhysics({
+        mapId: ui.mapId,
+        mirror: ui.mirror,
+        myTeam: ui.myTeam,
+        altM: ui.layers.losAltM || 1500,
+        endAltM: 5,
+        x: rulerCoords.x0,
+        z: rulerCoords.z0,
+        x1: rulerCoords.x1,
+        z1: rulerCoords.z1,
+        hasEnd: true,
+        killedIds: ui.killedIds,
+      }).then((res) => {
+        if (res) setRulerProbe(res);
+      });
+    }, 120);
+    return () => {
+      if (rulerProbeTimerRef.current !== null) window.clearTimeout(rulerProbeTimerRef.current);
+    };
+  }, [rulerCoords, ui.mapId, ui.mirror, ui.myTeam, ui.layers.losAltM, ui.killedIds, probeMapPhysics]);
+
+  // Build offscreen LOS raster canvas whenever losGrid changes
+  const losCanvas = useMemo(() => {
+    if (!ui.layers.los || !losGrid || !losGrid.gridSize) return null;
+    const bytes = decodeLosCells(losGrid.cells);
+    if (bytes.length < losGrid.gridSize * losGrid.gridSize) return null;
+
+    const n = losGrid.gridSize;
+    const c = document.createElement('canvas');
+    c.width = n;
+    c.height = n;
+    const octx = c.getContext('2d');
+    if (!octx) return null;
+    const imgData = octx.createImageData(n, n);
+    const d = imgData.data;
+
+    for (let i = 0; i < n * n; i++) {
+      const val = bytes[i];
+      const p = i * 4;
+      if (val === 0) {
+        d[p + 3] = 0;
+      } else if (val === 1) {
+        d[p] = 249; d[p + 1] = 115; d[p + 2] = 22; d[p + 3] = 88;
+      } else if (val === 2) {
+        d[p] = 239; d[p + 1] = 68; d[p + 2] = 68; d[p + 3] = 122;
+      } else if (val === 3) {
+        d[p] = 56; d[p + 1] = 189; d[p + 2] = 248; d[p + 3] = 112;
+      } else {
+        d[p] = 217; d[p + 1] = 70; d[p + 2] = 239; d[p + 3] = 142;
+      }
+    }
+    octx.putImageData(imgData, 0, 0);
+    return c;
+  }, [ui.layers.los, losGrid]);
+
+  // Main Canvas Render Effect
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const curDpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = Math.max(1, Math.round(canvas.clientWidth || size.w));
+    const cssH = Math.max(1, Math.round(canvas.clientHeight || size.h));
+    canvas.width = Math.max(1, Math.round(cssW * curDpr));
+    canvas.height = Math.max(1, Math.round(cssH * curDpr));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const isLight = ui.theme === 'light';
+    const isTacview = ui.theme === 'tacview';
+    const iconScale = computeZoomIconScale(ui.camera.zoom);
+    const vp: MapViewport = {
+      minKm: assets.minKm,
+      spanKm: assets.spanKm,
+      w: cssW,
+      h: cssH,
+      cam: ui.camera,
+    };
+
+    const hits: CanvasHitItem[] = [];
+    const placedLabels: LabelBox[] = [];
+    const killedSet = new Set(ui.killedIds);
+    const activeFocusKey = hoveredTargetKey || hovered?.item?.targetKey || ui.selectedTargetKey;
+    const pillBg = isLight ? 'rgba(255,255,255,0.92)' : 'rgba(4,10,20,0.84)';
+
+    ctx.save();
+    ctx.scale(curDpr, curDpr);
+
+    // Background
+    ctx.fillStyle = isLight ? '#dbe4ee' : isTacview ? '#03070e' : '#070b12';
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const maxKm = assets.minKm + assets.spanKm;
+    const [mapX0, mapY0] = worldToScreen(assets.minKm, maxKm, vp);
+    const [mapX1, mapY1] = worldToScreen(maxKm, assets.minKm, vp);
+    const mapW = mapX1 - mapX0;
+    const mapH = mapY1 - mapY0;
+
+    // 1. Native 4K Map Image
+    if (ui.layers.wtImg) {
+      const img = loadCachedImage(assets.imageUrl, () => setAssetTick((t) => t + 1));
+      if (img) {
+        ctx.drawImage(img, mapX0, mapY0, mapW, mapH);
+      } else {
+        ctx.fillStyle = isLight ? '#cbd5e1' : '#0d1524';
+        ctx.fillRect(mapX0, mapY0, mapW, mapH);
+      }
+    }
+
+    // 2. 4K Shaded Topo Contours
+    if (ui.layers.topo && ui.layers.topoAlpha > 0.01) {
+      const topoImg = loadCachedImage(assets.topoUrl, () => setAssetTick((t) => t + 1));
+      if (topoImg) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, ui.layers.topoAlpha));
+        ctx.drawImage(topoImg, mapX0, mapY0, mapW, mapH);
+        ctx.restore();
+      }
+    }
+
+    // 3. Vector Roads
+    if (ui.layers.roads) {
+      const roads = roadCache.get(assets.roadsUrl);
+      if (roads && roads.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = isLight ? 'rgba(71, 85, 105, 0.50)' : 'rgba(226, 232, 240, 0.22)';
+        ctx.lineWidth = Math.max(0.7, Math.min(2.2, ui.camera.zoom * 0.26));
+        ctx.beginPath();
+        for (const road of roads) {
+          const pts = road.points;
+          if (!pts || pts.length < 2) continue;
+          const step = ui.camera.zoom > 4 ? 1 : 3;
+          for (let i = 0; i < pts.length; i += step) {
+            const [sx, sy] = worldToScreen(pts[i][0] / 1000, pts[i][2] / 1000, vp);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          const last = pts[pts.length - 1];
+          const [lx, ly] = worldToScreen(last[0] / 1000, last[2] / 1000, vp);
+          ctx.lineTo(lx, ly);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 4. Backend Terrain-Masked Threat LOS Raster
+    if (ui.layers.los && losCanvas) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(losCanvas, mapX0, mapY0, mapW, mapH);
+      ctx.restore();
+    }
+
+    // 5. 8x8 Grid + 3x3 Keypad Highlight
+    if (ui.layers.grid) {
+      drawGridAndKeypads(ctx, assets.minKm, assets.spanKm, vp, isLight, ui.camera.zoom);
+    }
+
+    // Highlight selected cell with 3x3 keypad
+    const findSel = () => {
+      if (!bundle || !ui.selectedTargetKey) return null;
+      return (
+        bundle.sams?.find((s) => s.key === ui.selectedTargetKey) ??
+        bundle.bases?.find((b) => b.key === ui.selectedTargetKey) ??
+        bundle.aews?.find((a) => a.key === ui.selectedTargetKey) ??
+        bundle.ships?.find((sh) => sh.key === ui.selectedTargetKey) ??
+        null
+      );
+    };
+    const selEntity = findSel();
+    if (selEntity) {
+      const cellKm = assets.spanKm / 8;
+      const row = selEntity.g.charCodeAt(0) - 65;
+      const col = parseInt(selEntity.g.slice(1), 10) - 1;
+      if (row >= 0 && row <= 7 && col >= 0 && col <= 7) {
+        const gx0 = assets.minKm + col * cellKm;
+        const gz0 = maxKm - row * cellKm;
+        const [x0, y0] = worldToScreen(gx0, gz0, vp);
+        const [x1, y1] = worldToScreen(gx0 + cellKm, gz0 - cellKm, vp);
+        const cw = x1 - x0;
+        const ch = y1 - y0;
+        ctx.save();
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.08)';
+        ctx.fillRect(x0, y0, cw, ch);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(x0, y0, cw, ch);
+        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+        for (let k = 1; k <= 2; k++) {
+          ctx.beginPath(); ctx.moveTo(x0 + (cw * k) / 3, y0); ctx.lineTo(x0 + (cw * k) / 3, y1); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x0, y0 + (ch * k) / 3); ctx.lineTo(x1, y0 + (ch * k) / 3); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        if (cw > 66) {
+          ctx.font = '700 10px monospace';
+          for (let ky = 0; ky < 3; ky++) {
+            for (let kx = 0; kx < 3; kx++) {
+              const kp = (2 - ky) * 3 + kx + 1;
+              if (kp === selEntity.kp) {
+                ctx.fillStyle = 'rgba(250, 204, 21, 0.18)';
+                ctx.fillRect(x0 + (cw * kx) / 3, y0 + (ch * ky) / 3, cw / 3, ch / 3);
+              }
+              ctx.fillStyle = kp === selEntity.kp ? '#fef08a' : 'rgba(254,240,138,0.5)';
+              ctx.fillText(String(kp), x0 + (cw * kx) / 3 + 4, y0 + (ch * ky) / 3 + 12);
+            }
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // Queue labels by priority and render with collision avoidance after all symbols are drawn
+    interface PendingLabel {
+      priority: number;
+      ax: number;
+      ay: number;
+      text: string;
+      color: string;
+      border?: string;
+      force?: boolean;
+    }
+    const labelQueue: PendingLabel[] = [];
+
+    if (bundle) {
+      // 6. Convoy Lanes
+      if (ui.layers.convoys && bundle.convoys) {
+        for (const lane of bundle.convoys) {
+          const isEnemy = lane.team !== ui.myTeam;
+          if (!isEnemy && !ui.layers.friendly) continue;
+          if (!lane.pts || lane.pts.length < 2) continue;
+          ctx.save();
+          ctx.strokeStyle = isEnemy ? 'rgba(251, 146, 60, 0.45)' : 'rgba(56, 189, 248, 0.4)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          lane.pts.forEach(([x, z], i) => {
+            const [sx, sy] = worldToScreen(x, z, vp);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 7. Smart Decluttered SAM Threat Rings (faint LR at low zoom, sharp on hover/select)
+      if (ui.layers.rings && bundle.sams) {
+        for (const s of bundle.sams) {
+          const isEnemy = s.team !== ui.myTeam;
+          if (!isEnemy && !ui.layers.friendly) continue;
+          if (killedSet.has(s.key)) continue;
+          const [sx, sy] = worldToScreen(s.x, s.z, vp);
+          const isFocus = activeFocusKey === s.key;
+          const rShorad = kmToPx(12, vp);
+          const nomKm = s.rangeKm > 0 ? s.rangeKm : s.isLong ? 35 : 18;
+          const rNom = kmToPx(nomKm, vp);
+
+          ctx.save();
+          if (isEnemy) {
+            ctx.strokeStyle = isFocus ? 'rgba(232, 121, 249, 0.95)' : 'rgba(239, 68, 68, 0.34)';
+            ctx.fillStyle = isFocus ? 'rgba(232, 121, 249, 0.14)' : 'rgba(239, 68, 68, 0.03)';
+          } else {
+            ctx.strokeStyle = isFocus ? 'rgba(56, 189, 248, 0.9)' : 'rgba(56, 189, 248, 0.25)';
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.03)';
+          }
+          ctx.lineWidth = isFocus ? 2.2 : 1.05;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(sx, sy, rShorad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          if (rNom > rShorad + 5) {
+            const lrAlpha = isFocus ? 0.85 : ui.camera.zoom >= 2.2 ? 0.24 : 0.11;
+            ctx.strokeStyle = isEnemy ? `rgba(249, 115, 22, ${lrAlpha})` : `rgba(56, 189, 248, ${lrAlpha})`;
+            ctx.lineWidth = isFocus ? 1.9 : 0.9;
+            ctx.setLineDash([7, 6]);
+            ctx.beginPath();
+            ctx.arc(sx, sy, rNom, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          if (isFocus && rShorad > 16) {
+            ctx.setLineDash([]);
+            ctx.font = '700 9px monospace';
+            ctx.fillStyle = isEnemy ? '#f5d0fe' : '#bae6fd';
+            ctx.fillText('12 km SHORAD', sx - 32, sy - rShorad - 4);
+            if (rNom > rShorad + 18) {
+              ctx.fillStyle = isEnemy ? '#fdba74' : '#7dd3fc';
+              ctx.fillText(`${Math.round(nomKm)} km LR-SAM`, sx - 34, sy - rNom - 4);
+            }
+          }
+          ctx.restore();
+        }
+      }
+
+      // 8. Ships & Patrol Routes
+      if (ui.layers.ships && bundle.ships) {
+        for (const sh of bundle.ships) {
+          const isEnemy = sh.team !== ui.myTeam;
+          if (!isEnemy && !ui.layers.friendly) continue;
+          const dead = killedSet.has(sh.key);
+          const isFocus = activeFocusKey === sh.key;
+          const dupCarrier =
+            sh.role === 'Carrier' &&
+            (bundle.airfields ?? []).some((af) => af.car && Math.hypot(af.x - sh.x, af.z - sh.z) < 1.2);
+          const [sx, sy] = worldToScreen(sh.x, sh.z, vp);
+
+          if (sh.route && sh.route.length >= 2 && !dead) {
+            ctx.save();
+            ctx.strokeStyle = isEnemy ? 'rgba(244, 63, 94, 0.30)' : 'rgba(56, 189, 248, 0.28)';
+            ctx.lineWidth = isFocus ? 2 : 1.1;
+            ctx.setLineDash([3, 4]);
+            ctx.beginPath();
+            sh.route.forEach(([rx, rz], idx) => {
+              const [px, py] = worldToScreen(rx, rz, vp);
+              if (idx === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (ui.layers.rings && !dead && sh.rangeKm > 0) {
+            const sr = kmToPx(sh.rangeKm, vp);
+            ctx.save();
+            ctx.strokeStyle = isFocus
+              ? isEnemy ? 'rgba(251, 113, 133, 0.9)' : 'rgba(56, 189, 248, 0.9)'
+              : isEnemy ? 'rgba(244, 63, 94, 0.16)' : 'rgba(56, 189, 248, 0.14)';
+            ctx.lineWidth = isFocus ? 2 : 0.9;
+            ctx.setLineDash([6, 5]);
+            ctx.beginPath();
+            ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+            ctx.stroke();
+            if (isFocus && sr > 18) {
+              ctx.setLineDash([]);
+              ctx.font = '700 9px monospace';
+              ctx.fillStyle = isEnemy ? '#fecdd3' : '#bae6fd';
+              ctx.fillText(`${Math.round(sh.rangeKm)} km AA`, sx - 24, sy - sr - 4);
+            }
+            ctx.restore();
+          }
+
+          if (!dupCarrier || isFocus) {
+            drawShipSymbol(ctx, sx, sy, iconScale, {
+              role: sh.role,
+              isEnemy,
+              isFocus,
+              dead,
+            });
+          }
+
+          if (isFocus || (!dupCarrier && ui.camera.zoom >= 2.8)) {
+            labelQueue.push({
+              priority: isFocus ? 98 : 42,
+              ax: sx, ay: sy,
+              text: sh.name,
+              color: isLight ? '#0f172a' : isEnemy ? '#fda4af' : '#7dd3fc',
+              border: isFocus ? '#facc15' : isEnemy ? '#fb7185' : '#38bdf8',
+              force: isFocus,
+            });
+          }
+
+          hits.push({
+            x: sx, y: sy, r: Math.max(10, Math.round(11 * iconScale)),
+            title: `${sh.name} (${sh.role})${dead ? ' [DESTROYED]' : ''}`,
+            subtitle: `${sh.cls} · ${sh.g}-KP${sh.kp}`,
+            body: `AA Range: ${sh.rangeKm.toFixed(0)} km · Click to inspect`,
+            targetKey: sh.key,
+            worldX: sh.x, worldZ: sh.z,
+          });
+        }
+      }
+
+      // 9. Bases / Depots / Strongpoints / Coastal ASM Batteries
+      if (ui.layers.bases && bundle.bases) {
+        for (const b of bundle.bases) {
+          const isEnemy = b.team !== ui.myTeam;
+          if (!isEnemy && !ui.layers.friendly) continue;
+          const [bx, by] = worldToScreen(b.x, b.z, vp);
+          const isFocus = activeFocusKey === b.key;
+          const dead = killedSet.has(b.key);
+          const isCoastal = b.kind === 'Coastal ASM';
+          drawBaseSymbol(ctx, bx, by, iconScale, {
+            kind: b.kind,
+            isEnemy,
+            isFocus,
+            dead,
+          });
+
+          if (isFocus || (isCoastal ? ui.camera.zoom >= 2.1 : ui.camera.zoom >= 3.2)) {
+            labelQueue.push({
+              priority: isFocus ? 96 : isCoastal ? 44 : 32,
+              ax: bx, ay: by,
+              text: b.lbl,
+              color: isLight ? '#0f172a' : isCoastal ? (isEnemy ? '#fda4af' : '#5eead4') : '#fed7aa',
+              border: isFocus ? '#facc15' : isCoastal ? (isEnemy ? '#f43f5e' : '#2dd4bf') : '#fb923c',
+              force: isFocus,
+            });
+          }
+
+          hits.push({
+            x: bx, y: by, r: Math.max(9, Math.round((isCoastal ? 11 : 9.5) * iconScale)),
+            title: `${b.lbl}${isCoastal ? '' : ` (${b.kind})`}${dead ? ' [DESTROYED]' : ''}`,
+            subtitle: `${b.g}-KP${b.kp} (${keypadLabel(b.kp)})`,
+            body: `AA: ${b.aa} · Click to inspect`,
+            targetKey: b.key,
+            worldX: b.x, worldZ: b.z,
+          });
+        }
+      }
+
+      // 10. AEW Radars
+      if (ui.layers.aew && bundle.aews) {
+        for (const r of bundle.aews) {
+          const isEnemy = r.team !== ui.myTeam;
+          if (!isEnemy && !ui.layers.friendly) continue;
+          const [rx, ry] = worldToScreen(r.x, r.z, vp);
+          const isFocus = activeFocusKey === r.key;
+          const dead = killedSet.has(r.key);
+          drawAewRadarSymbol(ctx, rx, ry, iconScale, {
+            isEnemy,
+            isFocus,
+            dead,
+          });
+
+          if (isFocus || ui.camera.zoom >= 1.9) {
+            labelQueue.push({
+              priority: isFocus ? 97 : 54,
+              ax: rx, ay: ry,
+              text: r.lbl,
+              color: isLight ? '#0f172a' : '#e9d5ff',
+              border: isFocus ? '#facc15' : '#c084fc',
+              force: isFocus,
+            });
+          }
+
+          hits.push({
+            x: rx, y: ry, r: Math.max(10, Math.round(11 * iconScale)),
+            title: `${r.lbl} (${r.cls})${dead ? ' [DESTROYED]' : ''}`,
+            subtitle: `${r.g}-KP${r.kp} · Early Warning Radar`,
+            body: `150–200 km detection · Click to inspect`,
+            targetKey: r.key,
+            worldX: r.x, worldZ: r.z,
+          });
+        }
+      }
+
+      // 11. SAM Sites + Deep Pad Blueprint Zoom (>=14x)
+      if (ui.layers.sams && bundle.sams) {
+        const showBlueprint = ui.camera.zoom >= 14;
+        for (const s of bundle.sams as SamSite[]) {
+          const isEnemy = s.team !== ui.myTeam;
+          if (!isEnemy && !ui.layers.friendly) continue;
+          const [sx, sy] = worldToScreen(s.x, s.z, vp);
+          const isFocus = activeFocusKey === s.key;
+          const dead = killedSet.has(s.key);
+
+          ctx.save();
+          ctx.globalAlpha = dead ? 0.48 : 1;
+
+          if (showBlueprint && s.subs && s.subs.length > 0) {
+            if (isEnemy && ui.layers.padSplash && ui.camera.zoom >= 16) {
+              const splashPx = kmToPx(0.065, vp);
+              const dice: [number, number][] = [[0, 0], [-0.085, 0.085], [0.085, 0.085], [-0.085, -0.085], [0.085, -0.085]];
+              ctx.save();
+              ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
+              ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+              ctx.lineWidth = 1.2;
+              ctx.setLineDash([3, 3]);
+              for (const [ox, oz] of dice) {
+                const [dx, dy] = worldToScreen(s.x + ox, s.z + oz, vp);
+                ctx.beginPath(); ctx.arc(dx, dy, splashPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+              }
+              ctx.restore();
+            }
+
+            let covIdx = 0;
+            for (const sub of s.subs) {
+              const [ux, uy] = worldToScreen(s.x + sub.dxM / 1000, s.z + sub.dzM / 1000, vp);
+              if (sub.role === 'C') {
+                covIdx++;
+                ctx.fillStyle = '#e879f9'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3;
+                ctx.beginPath(); ctx.moveTo(ux, uy - 6); ctx.lineTo(ux + 6, uy); ctx.lineTo(ux, uy + 6); ctx.lineTo(ux - 6, uy); ctx.closePath();
+                ctx.fill(); ctx.stroke();
+                ctx.font = '700 10px monospace'; ctx.fillStyle = '#f5d0fe'; ctx.fillText(`C${covIdx}`, ux + 8, uy + 3);
+              } else if (sub.role === 'T' || sub.role === 'S') {
+                ctx.fillStyle = sub.role === 'T' ? '#facc15' : '#38bdf8'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.3;
+                ctx.beginPath(); ctx.moveTo(ux, uy - 6.5); ctx.lineTo(ux + 6, uy + 5); ctx.lineTo(ux - 6, uy + 5); ctx.closePath();
+                ctx.fill(); ctx.stroke();
+                ctx.font = '700 10px monospace'; ctx.fillStyle = sub.role === 'T' ? '#fef08a' : '#bae6fd';
+                ctx.fillText(sub.role === 'T' ? 'T (TRK)' : 'S (SRC)', ux + 8, uy + 3);
+              } else {
+                ctx.fillStyle = isEnemy ? '#ef4444' : '#38bdf8'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+                ctx.fillRect(ux - 4, uy - 4, 8, 8); ctx.strokeRect(ux - 4, uy - 4, 8, 8);
+              }
+            }
+          } else {
+            drawSamBatterySymbol(ctx, sx, sy, iconScale, {
+              isEnemy,
+              isLong: s.isLong,
+              isFocus,
+              dead,
+            });
+
+            if (isFocus || ui.camera.zoom >= 1.8) {
+              labelQueue.push({
+                priority: isFocus ? 100 : s.isLong ? 66 : 58,
+                ax: sx, ay: sy,
+                text: dead ? `${s.lbl} ✕` : s.lbl,
+                color: dead ? '#94a3b8' : isLight ? '#0f172a' : '#f8fafc',
+                border: isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
+                force: isFocus,
+              });
+            }
+          }
+          ctx.restore();
+
+          hits.push({
+            x: sx, y: sy, r: Math.max(11, Math.round(12 * iconScale)),
+            title: `${s.lbl} (${s.sys})${dead ? ' [DESTROYED]' : ''}`,
+            subtitle: `${s.g}-KP${s.kp} · Cover: ${s.cov}`,
+            body: `Elev ${Math.round(s.y)}m · Click to inspect · Dbl-click 24× blueprint`,
+            targetKey: s.key,
+            worldX: s.x, worldZ: s.z,
+          });
+        }
+      }
+
+      // 12. Airfields & Carriers
+      if (bundle.airfields) {
+        for (const af of bundle.airfields as AirfieldSite[]) {
+          const isFriendly = af.team === ui.myTeam;
+          const [ax, ay] = worldToScreen(af.x, af.z, vp);
+          const isSel = ui.selectedAfId === af.id;
+
+          ctx.save();
+          if (af.runway && af.runway.length >= 2) {
+            const [r0x, r0y] = worldToScreen(af.runway[0][0], af.runway[0][1], vp);
+            const [r1x, r1y] = worldToScreen(af.runway[1][0], af.runway[1][1], vp);
+            ctx.strokeStyle = isFriendly ? '#22d3ee' : '#fb7185';
+            ctx.lineWidth = Math.max(2.5, Math.min(6, ui.camera.zoom * 0.9));
+            ctx.beginPath(); ctx.moveTo(r0x, r0y); ctx.lineTo(r1x, r1y); ctx.stroke();
+          }
+          ctx.restore();
+
+          drawAirfieldSymbol(ctx, ax, ay, iconScale, {
+            isFriendly,
+            isCarrier: af.car,
+            isFocus: isSel,
+          });
+
+          const isMain = af.lbl.toLowerCase().includes('main');
+          if (isSel || isMain || ui.camera.zoom >= 1.55) {
+            labelQueue.push({
+              priority: isSel ? 82 : isFriendly && isMain ? 76 : isMain ? 62 : 44,
+              ax, ay,
+              text: af.lbl,
+              color: isLight ? '#0f172a' : isFriendly ? '#67e8f9' : '#fda4af',
+              border: isSel ? '#facc15' : isFriendly ? '#22d3ee' : '#fb7185',
+              force: isSel || (isFriendly && isMain),
+            });
+          }
+
+          hits.push({
+            x: ax, y: ay, r: Math.max(11, Math.round(12 * iconScale)),
+            title: `${isFriendly ? 'Friendly' : 'Enemy'} ${af.lbl}${af.car ? ' (Carrier)' : ''}`,
+            subtitle: `${af.g}-KP${af.kp}`,
+            body: `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km)`,
+            afId: af.id,
+            worldX: af.x, worldZ: af.z,
+          });
+        }
+      }
+    }
+
+    // 13. External-AI-Authored RoutePlan
+    const plan = ui.activePlan;
+    if (plan && ui.layers.route !== false && plan.waypoints && plan.waypoints.length > 0) {
+      ctx.save();
+      const phaseColor = (phase: string) => {
+        switch (phase) {
+          case 'takeoff': return '#38bdf8';
+          case 'ingress': return '#22d3ee';
+          case 'popup': return '#facc15';
+          case 'launch': return '#fb923c';
+          case 'egress':
+          case 'rtb': return '#34d399';
+          case 'patrol': return '#a78bfa';
+          default: return '#22d3ee';
+        }
+      };
+
+      for (let i = 0; i < plan.waypoints.length - 1; i++) {
+        const w0 = plan.waypoints[i];
+        const w1 = plan.waypoints[i + 1];
+        const [x0, y0] = worldToScreen(w0.x, w0.z, vp);
+        const [x1, y1] = worldToScreen(w1.x, w1.z, vp);
+        ctx.strokeStyle = phaseColor(w1.phase);
+        ctx.lineWidth = 3;
+        ctx.setLineDash(w1.phase === 'egress' || w1.phase === 'rtb' ? [7, 4] : []);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      const [lx, ly] = worldToScreen(plan.launchX, plan.launchZ, vp);
+      const [tx, ty] = worldToScreen(plan.tx, plan.tz, vp);
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(tx, ty); ctx.stroke();
+
+      if (plan.px !== undefined && plan.pz !== undefined && (plan.px !== 0 || plan.pz !== 0)) {
+        const [px, py] = worldToScreen(plan.px, plan.pz, vp);
+        ctx.strokeStyle = '#a3e635';
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(px, py); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(px, py, 12, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      if (plan.standoffKm > 0) {
+        const sr = kmToPx(plan.standoffKm, vp);
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.30)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.arc(tx, ty, sr, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      for (const wp of plan.waypoints) {
+        const [wx, wy] = worldToScreen(wp.x, wp.z, vp);
+        const col = phaseColor(wp.phase);
+        const isLaunch = wp.phase === 'launch';
+        ctx.fillStyle = col;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(wx, wy, isLaunch ? 6 : 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        const isKeyWp = wp.phase === 'takeoff' || wp.phase === 'launch' || wp.phase === 'popup' || wp.phase === 'rtb' || ui.camera.zoom >= 3.2;
+        if (isKeyWp) {
+          labelQueue.push({
+            priority: isLaunch ? 95 : 88,
+            ax: wx, ay: wy,
+            text: `${wp.index}. ${wp.name} (${Math.round(wp.altM)}m)`,
+            color: isLight ? '#0f172a' : col,
+            border: col,
+            force: isLaunch,
+          });
+        }
+
+        hits.push({
+          x: wx, y: wy, r: 10,
+          title: `WP${wp.index}: ${wp.name} [${wp.phase.toUpperCase()}]`,
+          subtitle: `${wp.grid} · HDG ${Math.round(wp.hdgDeg)}° · Alt ${Math.round(wp.altM)}m`,
+          body: wp.note || `Min SAM clear: ${wp.minSamKm.toFixed(1)} km`,
+          worldX: wp.x, worldZ: wp.z,
+        });
+      }
+      ctx.restore();
+    }
+
+    // 14. Dynamic Agent Custom Layers (skip replay-only & redundant strategy_*)
+    const filteredCustomLayers = Object.fromEntries(
+      Object.entries(ui.customLayers).filter(([id, l]) => {
+        if (ui.activePlan && id.startsWith('strategy_')) return false;
+        if (l.scope === 'replay') return false;
+        if (!l.scope && (l.author === 'arb' || l.author === 'replay')) return false;
+        return true;
+      }),
+    );
+    renderCustomLayers(ctx, filteredCustomLayers, vp, hits, isLight);
+
+    // 15. De-conflicted Zoom-Adaptive Labels (drawn in priority order after icons)
+    labelQueue.sort((a, b) => b.priority - a.priority);
+    for (const lbl of labelQueue) {
+      drawPillLabel(ctx, placedLabels, lbl.ax, lbl.ay, lbl.text, {
+        color: lbl.color,
+        bg: pillBg,
+        border: lbl.border,
+        accentBar: lbl.border || lbl.color,
+        force: lbl.force,
+        maxW: cssW,
+        maxH: cssH,
+        zoom: ui.camera.zoom,
+      });
+    }
+
+    // 16. Live 8111 AWACS Multi-Class Tactical Overlay (Aircraft, AA, Radar, Warehouses, Strongholds, Ships, Armor)
+    if (ui.layers.live8111 && live.inMatch) {
+      ctx.save();
+      const enemyAirColor = ui.layers.liveEnemyAirColor || '#ff2e97';
+      const enemyAirShape = ui.layers.liveEnemyAirShape || 'jet';
+      const friendlyAirColor = ui.layers.liveFriendlyAirColor || '#38bdf8';
+      const groundEnemyColor = ui.layers.liveGroundEnemyColor || '#ea580c';
+      const showVectors = ui.layers.liveShowVectors !== false;
+      const vectorLenPx = Math.max(12, Math.min(120, ui.layers.liveVectorLenPx || 38));
+      const showFriendlyGround = Boolean(ui.layers.liveShowFriendlyGround);
+      const showOwnshipRings = ui.layers.liveOwnshipRings !== false;
+      const showAA = ui.layers.liveShowAA !== false;
+      const showWarehouses = ui.layers.liveShowWarehouses !== false;
+      const showStrongholds = ui.layers.liveShowStrongholds !== false;
+      const showShips = ui.layers.liveShowShips !== false;
+      const showArmor = ui.layers.liveShowArmor !== false;
+      const pulsePhase = (Date.now() % 2000) / 2000;
+
+      const liveMinKm = typeof live.mapMinKm === 'number' && live.mapSpanKm > 0 ? live.mapMinKm : assets.minKm;
+      const liveSpanKm = live.mapSpanKm > 0 ? live.mapSpanKm : assets.spanKm;
+      const liveMaxKm = live.mapSpanKm > 0 ? live.mapMaxKm : maxKm;
+
+      const toLiveWorld = (obj: LiveObj): [number, number] => [
+        typeof obj.xKm === 'number' ? obj.xKm : liveMinKm + obj.x * liveSpanKm,
+        typeof obj.zKm === 'number' ? obj.zKm : liveMaxKm - obj.y * liveSpanKm,
+      ];
+
+      const liveLabelQueue: { priority: number; ax: number; ay: number; text: string; color: string; border?: string; force?: boolean }[] = [];
+
+      // 16a. Ownship Tactical Range Rings (10 / 20 / 40 km)
+      const [playerSX, playerSY] = worldToScreen(live.playerXKm, live.playerZKm, vp);
+      if (showOwnshipRings && (live.playerXKm !== 0 || live.playerZKm !== 0)) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(57, 255, 136, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 6]);
+        ctx.font = '700 9px monospace';
+        ctx.fillStyle = 'rgba(57, 255, 136, 0.62)';
+        for (const rKm of [10, 20, 40]) {
+          const rPx = kmToPx(rKm, vp);
+          if (rPx < 24 || rPx > Math.max(size.w, size.h) * 1.4) continue;
+          ctx.beginPath();
+          ctx.arc(playerSX, playerSY, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillText(`${rKm}k`, playerSX + 4, playerSY - rPx + 10);
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Bucket objects by tactical Z-layer so critical threats & aircraft always sit cleanly on top
+      interface LiveItem {
+        obj: LiveObj;
+        cat: ReturnType<typeof classifyLiveObj>['cat'];
+        side: ReturnType<typeof classifyLiveObj>['side'];
+        oxKm: number;
+        ozKm: number;
+        ox: number;
+        oy: number;
+      }
+      const runways: LiveItem[] = [];
+      const armorLayer: LiveItem[] = [];
+      const warehouseLayer: LiveItem[] = [];
+      const strongholdLayer: LiveItem[] = [];
+      const aaRadarLayer: LiveItem[] = [];
+      const shipLayer: LiveItem[] = [];
+      const friendlyAir: LiveItem[] = [];
+      const enemyAir: LiveItem[] = [];
+
+      for (const obj of live.objects ?? []) {
+        const { cat, side } = classifyLiveObj(obj);
+        if (side === 'player') continue;
+        const [oxKm, ozKm] = toLiveWorld(obj);
+        const [ox, oy] = worldToScreen(oxKm, ozKm, vp);
+        const item: LiveItem = { obj, cat, side, oxKm, ozKm, ox, oy };
+
+        if (cat === 'airfield') {
+          if (isLiveWTMode || !bundle || (obj.blink ?? 0) > 0) runways.push(item);
+          continue;
+        }
+        if (isAirCategory(cat)) {
+          if (side === 'enemy') enemyAir.push(item);
+          else friendlyAir.push(item);
+          continue;
+        }
+        if (side !== 'enemy' && !showFriendlyGround) continue;
+
+        if (isShipCategory(cat)) {
+          if (showShips) shipLayer.push(item);
+        } else if (cat === 'aa' || cat === 'radar') {
+          if (showAA) aaRadarLayer.push(item);
+        } else if (cat === 'stronghold') {
+          if (showStrongholds) strongholdLayer.push(item);
+        } else if (isWarehouseCategory(cat)) {
+          if (showWarehouses) warehouseLayer.push(item);
+        } else {
+          if (showArmor) armorLayer.push(item);
+        }
+      }
+
+      const pushLiveHit = (it: LiveItem, r: number) => {
+        const info = liveUnitDisplayName(it.obj);
+        const g = formatGridKeypad(it.oxKm, it.ozKm, assets.minKm, assets.spanKm);
+        const distKm = Math.hypot(it.oxKm - live.playerXKm, it.ozKm - live.playerZKm);
+        const brgDeg = Math.round(compassHeading(it.oxKm - live.playerXKm, it.ozKm - live.playerZKm));
+        const rad = resolveLiveHeadingRad(it.obj);
+        const hdgStr = rad !== null ? ` · HDG ${String(Math.round(((rad * 180) / Math.PI + 360) % 360)).padStart(3, '0')}°` : '';
+        hits.push({
+          x: it.ox,
+          y: it.oy,
+          r,
+          title: `${it.side === 'enemy' ? 'Enemy' : it.side === 'squad' ? 'Squad' : 'Friendly'} ${info.title}`,
+          subtitle: `${g.full}${hdgStr}`,
+          body: `BRA ${String(brgDeg).padStart(3, '0')}° / ${distKm.toFixed(1)} km from YOU`,
+          worldX: it.oxKm,
+          worldZ: it.ozKm,
+        });
+      };
+
+      // Pass 1: Live Runways (always on live_wt, or blinking airfields on NE maps)
+      for (const it of runways) {
+        const [rx0, ry0] = typeof it.obj.sxKm === 'number' && typeof it.obj.szKm === 'number'
+          ? worldToScreen(it.obj.sxKm, it.obj.szKm, vp)
+          : [it.ox, it.oy];
+        const [rx1, ry1] = typeof it.obj.exKm === 'number' && typeof it.obj.ezKm === 'number'
+          ? worldToScreen(it.obj.exKm, it.obj.ezKm, vp)
+          : [it.ox, it.oy];
+        drawLiveRunway(ctx, rx0, ry0, rx1, ry1, it.side, it.obj.blink ?? 0, pulsePhase);
+        pushLiveHit(it, 10);
+      }
+
+      // Pass 2: Distinct Ground & Naval Units (Z-ordered: Armor -> Warehouses -> Strongholds -> AA/Radar -> Ships)
+      const renderGroundList = (list: LiveItem[], priority: number, minZoomForLabel: number) => {
+        for (const it of list) {
+          const rad = resolveLiveHeadingRad(it.obj);
+          const isEnemy = it.side === 'enemy';
+          if (isShipCategory(it.cat) && showVectors && rad !== null) {
+            drawMovementVector(ctx, it.ox, it.oy, rad, 20, isEnemy ? '#ff3b6b' : '#22d3ee', isEnemy);
+          }
+          drawLiveUnitSymbol(ctx, it.ox, it.oy, it.cat, it.side, rad, {
+            enemyAirColor,
+            enemyAirShape,
+            friendlyAirColor,
+            groundEnemyColor,
+            scale: (isEnemy ? (isShipCategory(it.cat) || it.cat === 'stronghold' ? 1.1 : 0.96) : 0.72) * iconScale,
+            blink: it.obj.blink,
+            pulsePhase,
+            icon: it.obj.icon,
+          });
+          if (isEnemy) {
+            pushLiveHit(it, isShipCategory(it.cat) ? 12 : 9);
+            if (ui.camera.zoom >= minZoomForLabel || (it.obj.blink ?? 0) > 0) {
+              const info = liveUnitDisplayName(it.obj);
+              liveLabelQueue.push({
+                priority: (it.obj.blink ?? 0) > 0 ? 94 : priority,
+                ax: it.ox,
+                ay: it.oy,
+                text: info.shortTag,
+                color: '#f8fafc',
+                border: info.badgeColor,
+              });
+            }
+          }
+        }
+      };
+
+      renderGroundList(armorLayer, 62, 5.0);
+      renderGroundList(warehouseLayer, 74, 2.2);
+      renderGroundList(strongholdLayer, 82, 1.0);
+      renderGroundList(aaRadarLayer, 80, 1.9);
+      renderGroundList(shipLayer, 88, 1.0);
+
+      // Pass 3: Enemy Fading Breadcrumb Trails (last 3s of live polls)
+      const trails = enemyTrailsRef.current;
+      if (trails.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = enemyAirColor;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.42;
+        for (const tr of trails) {
+          if (tr.pts.length < 2) continue;
+          ctx.beginPath();
+          tr.pts.forEach(([tx, tz], idx) => {
+            const [sx, sy] = worldToScreen(tx, tz, vp);
+            if (idx === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          });
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Pass 4a: Friendly & Squad Aircraft
+      for (const it of friendlyAir) {
+        const rad = resolveLiveHeadingRad(it.obj);
+        const col = it.side === 'squad' ? '#4ade80' : friendlyAirColor;
+        if (showVectors && rad !== null) {
+          drawMovementVector(ctx, it.ox, it.oy, rad, Math.round(vectorLenPx * 0.72), col, false);
+        }
+        drawLiveUnitSymbol(ctx, it.ox, it.oy, it.cat, it.side, rad, {
+          friendlyAirColor,
+          scale: 0.85 * iconScale,
+          blink: it.obj.blink,
+          pulsePhase,
+        });
+        pushLiveHit(it, 12);
+      }
+
+      // Pass 4b: Enemy Aircraft (ALWAYS on top with halo, movement vector & de-conflicted heading pill!)
+      for (const it of enemyAir) {
+        const rad = resolveLiveHeadingRad(it.obj);
+        const hdgDeg = rad !== null ? Math.round(((rad * 180) / Math.PI + 360) % 360) : null;
+        if (showVectors && rad !== null) {
+          drawMovementVector(ctx, it.ox, it.oy, rad, vectorLenPx, enemyAirColor, true);
+        }
+        drawLiveUnitSymbol(ctx, it.ox, it.oy, it.cat, it.side, rad, {
+          enemyAirColor,
+          enemyAirShape,
+          scale: 1.06 * iconScale,
+          blink: it.obj.blink,
+          pulsePhase,
+        });
+        const info = liveUnitDisplayName(it.obj);
+        const hdgStr = hdgDeg !== null ? ` ${String(hdgDeg).padStart(3, '0')}°` : '';
+        liveLabelQueue.push({
+          priority: 96,
+          ax: it.ox,
+          ay: it.oy,
+          text: `${info.shortTag}${hdgStr}`,
+          color: '#fdf2f8',
+          border: enemyAirColor,
+          force: true,
+        });
+        pushLiveHit(it, 14);
+      }
+
+      // Pass 5: Player Aircraft + Movement Vector
+      const playerRad = ((live.headingDeg || 0) * Math.PI) / 180;
+      if (showVectors) {
+        drawMovementVector(ctx, playerSX, playerSY, playerRad, vectorLenPx, '#39ff88', false);
+      }
+      drawLiveUnitSymbol(ctx, playerSX, playerSY, 'player', 'player', playerRad, { scale: 1.1 * iconScale });
+      liveLabelQueue.push({
+        priority: 100,
+        ax: playerSX,
+        ay: playerSY,
+        text: `YOU ${Math.round(live.altM)}m · M${live.mach.toFixed(2)} · ${String(Math.round(live.headingDeg || 0)).padStart(3, '0')}°`,
+        color: '#39ff88',
+        border: '#39ff88',
+        force: true,
+      });
+
+      // Render all live labels using collision-free zoom-adaptive pill placement!
+      liveLabelQueue.sort((a, b) => b.priority - a.priority);
+      for (const lbl of liveLabelQueue) {
+        drawPillLabel(ctx, placedLabels, lbl.ax, lbl.ay, lbl.text, {
+          color: lbl.color,
+          bg: 'rgba(6, 12, 22, 0.92)',
+          border: lbl.border,
+          accentBar: lbl.border || lbl.color,
+          force: lbl.force,
+          maxW: cssW,
+          maxH: cssH,
+          zoom: ui.camera.zoom,
+        });
+      }
+
+      ctx.restore();
+    }
+
+    // 17. Smart Physics Ruler Overlay (aircraft-aware speed + live LOS probe!)
+    if (rulerCoords) {
+      const [x0, y0] = worldToScreen(rulerCoords.x0, rulerCoords.z0, vp);
+      const [x1, y1] = worldToScreen(rulerCoords.x1, rulerCoords.z1, vp);
+      const distKm = Math.hypot(rulerCoords.x1 - rulerCoords.x0, rulerCoords.z1 - rulerCoords.z0);
+      const deg = Math.round(compassHeading(rulerCoords.x1 - rulerCoords.x0, rulerCoords.z1 - rulerCoords.z0));
+      const cruiseKmh = selectedAircraft?.cruiseSpeedKmh || 1000;
+      const jetSec = Math.round((distKm / Math.max(cruiseKmh / 3600, 0.05)));
+
+      const losColor =
+        rulerProbe?.directLos === false ? '#f87171' : rulerProbe?.directLos === true ? '#34d399' : '#facc15';
+
+      ctx.save();
+      ctx.strokeStyle = losColor;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Peak ridge marker if LOS blocked
+      if (rulerProbe?.directLos === false && rulerProbe.peakXKm !== undefined && rulerProbe.peakZKm !== undefined) {
+        const [pkx, pky] = worldToScreen(rulerProbe.peakXKm, rulerProbe.peakZKm, vp);
+        ctx.fillStyle = '#ef4444';
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(pkx, pky - 7); ctx.lineTo(pkx + 6, pky + 5); ctx.lineTo(pkx - 6, pky + 5); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+
+      ctx.fillStyle = losColor;
+      ctx.beginPath(); ctx.arc(x0, y0, 4.5, 0, Math.PI * 2); ctx.arc(x1, y1, 4.5, 0, Math.PI * 2); ctx.fill();
+
+      const parts = [
+        `${distKm.toFixed(1)} km`,
+        `${String(deg).padStart(3, '0')}°`,
+        `${selectedAircraft ? selectedAircraft.shortName : 'Jet'} ~${jetSec}s`,
+      ];
+      if (rulerProbe) {
+        if (rulerProbe.directLos === true) parts.push('LOS CLEAR');
+        else if (rulerProbe.directLos === false) parts.push(`BLOCKED (Ridge ${Math.round(rulerProbe.peakTerrainM ?? 0)}m)`);
+        parts.push(`${rulerProbe.shoradCrossings ?? 0} SHORAD`);
+      }
+      const label = parts.join(' · ');
+      ctx.font = '700 11px monospace';
+      const lw = ctx.measureText(label).width;
+      const mx = Math.max(lw / 2 + 12, Math.min(size.w - lw / 2 - 12, (x0 + x1) / 2));
+      const my = Math.max(40, Math.min(size.h - 46, (y0 + y1) / 2));
+      ctx.fillStyle = 'rgba(8, 16, 28, 0.95)';
+      ctx.strokeStyle = losColor;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.roundRect(mx - lw / 2 - 8, my - 25, lw + 16, 22, 5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(label, mx - lw / 2, my - 10);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    hitsRef.current = hits;
+  }, [ui, bundle, assets, size, dpr, assetTick, losCanvas, live, rulerCoords, rulerProbe, hoveredTargetKey, hovered, selectedAircraft]);
+
+  const makeVp = (): MapViewport => ({
+    minKm: assets.minKm,
+    spanKm: assets.spanKm,
+    w: size.w,
+    h: size.h,
+    cam: ui.camera,
+  });
+
+  const findHitAt = (sx: number, sy: number): CanvasHitItem | null => {
+    for (let i = hitsRef.current.length - 1; i >= 0; i--) {
+      const h = hitsRef.current[i];
+      if (Math.hypot(sx - h.x, sy - h.y) <= h.r) return h;
+    }
+    return null;
+  };
+
+  const handleWheel: React.WheelEventHandler<HTMLCanvasElement> = (e) => {
+    e.preventDefault();
+    setCtxMenu(null);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const [wx, wz] = screenToWorld(sx, sy, makeVp());
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    const nextZoom = Math.max(1, Math.min(140, ui.camera.zoom * factor));
+    const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
+    const nextPxPerKm = baseScale * nextZoom;
+    setCamera(wx - (sx - size.w / 2) / nextPxPerKm, wz + (sy - size.h / 2) / nextPxPerKm, nextZoom);
+  };
+
+  const handleMouseDown: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+    if (e.button === 2) return; // handled by onContextMenu
+    setCtxMenu(null);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    if (e.shiftKey || rulerMode) {
+      const [wx, wz] = screenToWorld(sx, sy, makeVp());
+      dragRef.current = { mode: 'ruler', startX: sx, startY: sy, startCx: wx, startCz: wz, moved: false };
+      setRulerCoords({ x0: wx, z0: wz, x1: wx, z1: wz });
+    } else {
+      dragRef.current = { mode: 'pan', startX: sx, startY: sy, startCx: ui.camera.cx, startCz: ui.camera.cz, moved: false };
+    }
+  };
+
+  const handleMouseMove: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const [wx, wz] = screenToWorld(sx, sy, makeVp());
+    setCursorWorld({ x: wx, z: wz });
+
+    // Debounced live cursor elevation
+    if (cursorProbeTimerRef.current !== null) window.clearTimeout(cursorProbeTimerRef.current);
+    cursorProbeTimerRef.current = window.setTimeout(() => {
+      void probeMapPhysics({
+        mapId: ui.mapId,
+        mirror: ui.mirror,
+        myTeam: ui.myTeam,
+        altM: ui.layers.losAltM || 1500,
+        x: wx,
+        z: wz,
+        killedIds: ui.killedIds,
+      }).then((res) => {
+        if (res) setCursorElevM(res.elevM);
+      });
+    }, 140);
+
+    const d = dragRef.current;
+    if (d.mode === 'ruler') {
+      d.moved = true;
+      setRulerCoords({ x0: d.startCx, z0: d.startCz, x1: wx, z1: wz });
+      return;
+    }
+    if (d.mode === 'pan') {
+      const dx = sx - d.startX;
+      const dy = sy - d.startY;
+      if (Math.hypot(dx, dy) > 3) {
+        d.moved = true;
+        if (ui.layers.liveFollowPlayer) {
+          toggleLayer('liveFollowPlayer', false);
+        }
+      }
+      const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
+      const pxPerKm = baseScale * ui.camera.zoom;
+      setCamera(d.startCx - dx / pxPerKm, d.startCz + dy / pxPerKm, ui.camera.zoom);
+      return;
+    }
+
+    const found = findHitAt(sx, sy);
+    setHovered(found ? { x: sx, y: sy, item: found } : null);
+    setHoveredTargetKey(found?.targetKey ?? null);
+  };
+
+  const handleMouseUp: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+    const d = dragRef.current;
+    const wasClick = d.mode === 'pan' && !d.moved;
+    dragRef.current.mode = null;
+
+    if (wasClick) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const found = findHitAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (found) {
+        if (found.targetKey) {
+          selectTarget(found.targetKey);
+          setInspectorTab('inspect');
+          if (!drawerOpen) setDrawerOpen(true);
+        } else if (found.afId) {
+          selectAirfield(found.afId);
+          setInspectorTab('inspect');
+          if (!drawerOpen) setDrawerOpen(true);
+        } else if (found.shape) {
+          if (found.timestampSec !== undefined) {
+            setReplayControl({ currentTimeSec: found.timestampSec, playing: false });
+            setView('replay');
+          } else if (found.shape.jumpOnClick && found.worldX !== undefined && found.worldZ !== undefined) {
+            setCamera(found.worldX, found.worldZ, Math.max(4, ui.camera.zoom));
+          }
+        }
+      }
+    }
+  };
+
+  const handleDoubleClick: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const found = findHitAt(sx, sy);
+    if (found?.worldX !== undefined && found?.worldZ !== undefined) {
+      if (found.targetKey) selectTarget(found.targetKey);
+      setCamera(found.worldX, found.worldZ, 24);
+      setInspectorTab('inspect');
+      if (!drawerOpen) setDrawerOpen(true);
+      return;
+    }
+    const [wx, wz] = screenToWorld(sx, sy, makeVp());
+    setCamera(wx, wz, Math.min(140, ui.camera.zoom * 2.2));
+  };
+
+  const handleContextMenu: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const [wx, wz] = screenToWorld(sx, sy, makeVp());
+    const found = findHitAt(sx, sy);
+    setCtxMenu({
+      sx,
+      sy,
+      wx: found?.worldX ?? wx,
+      wz: found?.worldZ ?? wz,
+      targetKey: found?.targetKey,
+      targetLabel: found?.title,
+      afId: found?.afId,
+    });
+  };
+
+  const cursorGrid = cursorWorld
+    ? formatGridKeypad(cursorWorld.x, cursorWorld.z, assets.minKm, assets.spanKm)
+    : null;
+  const pxPerKm = ((Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1)) * ui.camera.zoom;
+  const scaleBar = pickScaleBarKm(pxPerKm);
+  const killedSet = new Set(ui.killedIds);
+
+  const quickLayers: { key: keyof typeof ui.layers; label: string; hotkey?: string }[] = [
+    { key: 'rings', label: 'Rings', hotkey: 'S' },
+    { key: 'topo', label: 'Topo', hotkey: 'T' },
+    { key: 'roads', label: 'Roads' },
+    { key: 'grid', label: 'Grid', hotkey: 'G' },
+    { key: 'ships', label: 'Ships' },
+    { key: 'convoys', label: 'Convoys' },
+    { key: 'friendly', label: 'Friendly' },
+  ];
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative flex-1 h-full overflow-hidden select-none"
+      style={{ backgroundColor: 'var(--canvas-bg)' }}
+    >
+      <canvas
+        ref={canvasRef}
+        className={`w-full h-full block ${rulerMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onDoubleClick={handleDoubleClick}
+        onContextMenu={handleContextMenu}
+        onMouseLeave={() => {
+          dragRef.current.mode = null;
+          setHovered(null);
+          setHoveredTargetKey(null);
+        }}
+      />
+
+      {/* Top-Left Floating Integrated Map Bar */}
+      <div className="absolute top-3 left-3 flex flex-col gap-1.5 pointer-events-none z-10 max-w-[calc(100%-240px)]">
+        <div
+          className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border backdrop-blur-md text-xs pointer-events-auto shadow-lg"
+          style={{
+            backgroundColor: 'rgba(8, 16, 28, 0.88)',
+            borderColor: 'var(--border-strong)',
+            color: '#e2e8f0',
+          }}
+        >
+          <select
+            value={ui.mapId}
+            onChange={(e) => setMap(e.target.value, ui.mirror, ui.myTeam)}
+            className="px-2 py-1 rounded border text-xs font-bold outline-none cursor-pointer"
+            style={{
+              backgroundColor: 'rgba(15, 23, 42, 0.9)',
+              borderColor: 'var(--border-strong)',
+              color: '#f8fafc',
+            }}
+          >
+            {MAPS.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+            {(ui.mapId === 'live_wt' || (live.inMatch && live.detectedMapId === 'live_wt')) && (
+              <option value="live_wt">Live WT Map (8111)</option>
+            )}
+          </select>
+
+          <button
+            onClick={() => setMap(ui.mapId, !ui.mirror, ui.myTeam)}
+            className="px-2 py-1 rounded border text-[11px] font-bold cursor-pointer hover:brightness-110"
+            style={{
+              backgroundColor: ui.mirror ? 'rgba(56, 189, 248, 0.18)' : 'rgba(15, 23, 42, 0.9)',
+              borderColor: ui.mirror ? '#38bdf8' : 'var(--border)',
+              color: ui.mirror ? '#7dd3fc' : '#94a3b8',
+            }}
+          >
+            {ui.mirror ? 'Mirror' : 'Std'}
+          </button>
+
+          <div className="flex rounded border overflow-hidden text-[11px] font-bold" style={{ borderColor: 'var(--border)' }}>
+            <button
+              onClick={() => setMap(ui.mapId, ui.mirror, 2)}
+              className="px-2 py-1 cursor-pointer transition"
+              style={{
+                backgroundColor: ui.myTeam === 2 ? 'rgba(56, 189, 248, 0.25)' : 'rgba(15, 23, 42, 0.8)',
+                color: ui.myTeam === 2 ? '#38bdf8' : '#64748b',
+              }}
+            >
+              BLU
+            </button>
+            <button
+              onClick={() => setMap(ui.mapId, ui.mirror, 1)}
+              className="px-2 py-1 cursor-pointer transition"
+              style={{
+                backgroundColor: ui.myTeam === 1 ? 'rgba(248, 113, 113, 0.25)' : 'rgba(15, 23, 42, 0.8)',
+                color: ui.myTeam === 1 ? '#f87171' : '#64748b',
+              }}
+            >
+              RED
+            </button>
+          </div>
+
+          {!isLiveWTMode && bundle?.dataVersion && (
+            <span
+              title="Nuclear Escalation map dataset version"
+              className="hidden sm:inline-block px-1.5 py-0.5 rounded border text-[10px] font-mono-tac"
+              style={{
+                backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                borderColor: 'var(--border)',
+                color: 'var(--muted)',
+              }}
+            >
+              v{bundle.dataVersion}
+            </span>
+          )}
+
+          {live.inMatch && live.detectedMapId && (live.detectedMapId !== ui.mapId || (live.detectedMapId !== 'live_wt' && (Boolean(live.detectedMirror) !== ui.mirror || (live.detectedMyTeam && live.detectedMyTeam !== ui.myTeam)))) && (
+            <button
+              onClick={() => setMap(live.detectedMapId!, Boolean(live.detectedMirror), live.detectedMyTeam || ui.myTeam)}
+              title="Switch tactical map, mirror, and team to match your live War Thunder battle"
+              className="px-2 py-1 rounded border text-[11px] font-bold cursor-pointer hover:brightness-110"
+              style={{
+                backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                borderColor: '#34d399',
+                color: '#6ee7b7',
+              }}
+            >
+              Sync: {live.detectedMapName || live.detectedMapId}
+            </button>
+          )}
+
+          <button
+            onClick={() => setDrawerOpen(!drawerOpen)}
+            title={drawerOpen ? 'Hide Inspector Panel' : 'Show Inspector Panel'}
+            className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer hover:brightness-110"
+            style={{
+              backgroundColor: drawerOpen ? 'rgba(15, 23, 42, 0.9)' : 'var(--accent-soft)',
+              borderColor: drawerOpen ? 'var(--border)' : 'var(--accent)',
+              color: drawerOpen ? '#cbd5e1' : 'var(--accent)',
+            }}
+          >
+            {drawerOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{drawerOpen ? 'Hide' : 'Panel'}</span>
+          </button>
+        </div>
+
+        {/* Live 8111 AWACS Telemetry & Threat Strip (only visible when in-match) */}
+        {live.inMatch && ui.layers.live8111 && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac pointer-events-auto shadow-lg w-fit"
+            style={{ backgroundColor: 'rgba(6, 14, 24, 0.92)', borderColor: '#34d399', color: '#e2e8f0' }}
+          >
+            <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
+              <i className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block" />
+              {live.detectedMapName || 'LIVE'}
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-cyan-300 font-bold">{Math.round(live.altM)}m</span>
+            <span className="text-emerald-300">M{live.mach.toFixed(2)}</span>
+            <span className="text-amber-300">{String(Math.round(live.headingDeg || 0)).padStart(3, '0')}°</span>
+            {live.fuelKg > 0 && <span className="text-slate-300">{Math.round(live.fuelKg)}kg</span>}
+
+            {live.nearestBandit && (
+              <button
+                onClick={() => setCamera(live.nearestBandit!.xKm, live.nearestBandit!.zKm, Math.max(ui.camera.zoom, 2.5))}
+                title="Click to snap camera to nearest enemy aircraft"
+                className="px-1.5 py-0.5 rounded border font-bold cursor-pointer hover:brightness-125"
+                style={{ backgroundColor: 'rgba(255,46,151,0.2)', borderColor: '#ff2e97', color: '#fbcfe8' }}
+              >
+                BANDIT {String(Math.round(live.nearestBandit.bearingDeg)).padStart(3, '0')}°/{live.nearestBandit.rangeKm.toFixed(1)}k
+              </button>
+            )}
+
+            <span className="text-slate-600">|</span>
+            {[
+              { k: 'air', lbl: 'AIR', count: live.enemyCounts?.air ?? 0, col: '#ff2e97', on: true, click: undefined },
+              { k: 'aa', lbl: 'AA', count: (live.enemyCounts?.aa ?? 0) + (live.enemyCounts?.radar ?? 0), col: '#ef4444', on: ui.layers.liveShowAA !== false, click: () => toggleLayer('liveShowAA', ui.layers.liveShowAA === false) },
+              { k: 'ship', lbl: 'SHIP', count: live.enemyCounts?.ship ?? 0, col: '#ff3b6b', on: ui.layers.liveShowShips !== false, click: () => toggleLayer('liveShowShips', ui.layers.liveShowShips === false) },
+              { k: 'wh', lbl: 'WH', count: live.enemyCounts?.warehouse ?? 0, col: '#facc15', on: ui.layers.liveShowWarehouses !== false, click: () => toggleLayer('liveShowWarehouses', ui.layers.liveShowWarehouses === false) },
+              { k: 'str', lbl: 'STR', count: live.enemyCounts?.stronghold ?? 0, col: '#f43f5e', on: ui.layers.liveShowStrongholds !== false, click: () => toggleLayer('liveShowStrongholds', ui.layers.liveShowStrongholds === false) },
+              { k: 'arm', lbl: 'ARM', count: live.enemyCounts?.armor ?? 0, col: '#ea580c', on: ui.layers.liveShowArmor !== false, click: () => toggleLayer('liveShowArmor', ui.layers.liveShowArmor === false) },
+            ]
+              .filter((b) => b.count > 0)
+              .map((b) => (
+                <button
+                  key={b.k}
+                  onClick={b.click}
+                  className="px-1.5 py-0.5 rounded border cursor-pointer font-bold"
+                  style={{
+                    backgroundColor: b.on ? 'rgba(15,23,42,0.85)' : 'transparent',
+                    borderColor: b.on ? b.col : 'rgba(100,116,139,0.4)',
+                    color: b.on ? b.col : '#64748b',
+                  }}
+                >
+                  {b.lbl}:{b.count}
+                </button>
+              ))}
+
+            <span className="text-slate-600">|</span>
+            <button
+              onClick={() => toggleLayer('liveFollowPlayer', !ui.layers.liveFollowPlayer)}
+              className="px-1.5 py-0.5 rounded border cursor-pointer font-bold"
+              style={{
+                backgroundColor: ui.layers.liveFollowPlayer ? 'rgba(57,255,136,0.2)' : 'transparent',
+                borderColor: ui.layers.liveFollowPlayer ? '#39ff88' : 'var(--border)',
+                color: ui.layers.liveFollowPlayer ? '#39ff88' : '#94a3b8',
+              }}
+              title="Toggle Follow Ownship Camera (F)"
+            >
+              Follow F
+            </button>
+            <button
+              onClick={() => toggleLayer('liveOwnshipRings', ui.layers.liveOwnshipRings === false)}
+              className="px-1.5 py-0.5 rounded border cursor-pointer font-bold"
+              style={{
+                backgroundColor: ui.layers.liveOwnshipRings !== false ? 'rgba(56,189,248,0.18)' : 'transparent',
+                borderColor: ui.layers.liveOwnshipRings !== false ? '#38bdf8' : 'var(--border)',
+                color: ui.layers.liveOwnshipRings !== false ? '#bae6fd' : '#64748b',
+              }}
+            >
+              Rings
+            </button>
+            <button
+              onClick={() => toggleLayer('liveAutoSync', ui.layers.liveAutoSync === false)}
+              className="px-1.5 py-0.5 rounded border cursor-pointer font-bold"
+              style={{
+                backgroundColor: ui.layers.liveAutoSync !== false ? 'rgba(52,211,153,0.18)' : 'transparent',
+                borderColor: ui.layers.liveAutoSync !== false ? '#34d399' : 'var(--border)',
+                color: ui.layers.liveAutoSync !== false ? '#6ee7b7' : '#64748b',
+              }}
+              title="Auto-switch map, mirror, and team from live 8111"
+            >
+              Auto
+            </button>
+          </div>
+        )}
+
+        {/* Active External-AI Route Pill (only shown when AI published a route) */}
+        {ui.activePlan && (
+          <div
+            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border backdrop-blur-md text-[11px] pointer-events-auto shadow-lg flex-wrap w-fit"
+            style={{
+              backgroundColor: 'rgba(8, 16, 28, 0.9)',
+              borderColor: ui.layers.route === false ? 'var(--border)' : '#34d399',
+              color: '#e2e8f0',
+            }}
+          >
+            <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[9px] uppercase">
+              {ui.activePlan.author ? 'AI Route' : 'Route'}
+            </span>
+            <span
+              className="font-mono-tac truncate max-w-[260px]"
+              style={{
+                color: ui.layers.route === false ? '#94a3b8' : '#a7f3d0',
+                textDecoration: ui.layers.route === false ? 'line-through' : 'none',
+              }}
+            >
+              {ui.activePlan.title} · {ui.activePlan.launchGrid}
+            </span>
+            <button
+              onClick={() => toggleLayer('route')}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] cursor-pointer hover:brightness-110"
+              style={{ backgroundColor: 'rgba(15,23,42,0.85)', borderColor: 'var(--border-strong)', color: '#38bdf8' }}
+            >
+              {ui.layers.route === false ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+              <span>{ui.layers.route === false ? 'Show' : 'Hide'}</span>
+            </button>
+            <button
+              onClick={() => clearPlan()}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] cursor-pointer hover:brightness-110"
+              style={{ backgroundColor: 'rgba(127,29,29,0.45)', borderColor: 'rgba(248,113,113,0.5)', color: '#fca5a5' }}
+            >
+              <X className="w-3 h-3" />
+              <span>Clear</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Top-Right Tactical Tool Strip */}
+      <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+        <button
+          onClick={() => {
+            if (rulerMode) {
+              setRulerMode(false);
+              setRulerCoords(null);
+              setRulerProbe(null);
+            } else {
+              setRulerMode(true);
+            }
+          }}
+          title="Physics Ruler & LOS Probe (R or Shift+Drag)"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer backdrop-blur-md shadow"
+          style={{
+            backgroundColor: rulerMode ? 'rgba(250, 204, 21, 0.22)' : 'rgba(8, 16, 28, 0.88)',
+            borderColor: rulerMode ? '#facc15' : 'var(--border-strong)',
+            color: rulerMode ? '#fef08a' : '#e2e8f0',
+          }}
+        >
+          <Ruler className="w-3.5 h-3.5" />
+          <span>Ruler</span>
+        </button>
+
+        {rulerCoords && (
+          <button
+            onClick={() => { setRulerCoords(null); setRulerProbe(null); }}
+            className="px-2 py-1.5 rounded-lg border text-xs cursor-pointer backdrop-blur-md"
+            style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#fef08a' }}
+          >
+            Clear
+          </button>
+        )}
+
+        <button
+          onClick={() => setCamera(ui.camera.cx, ui.camera.cz, Math.min(140, ui.camera.zoom * 1.4))}
+          title="Zoom In (+)"
+          className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
+          style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+        <button
+          onClick={() => setCamera(ui.camera.cx, ui.camera.cz, Math.max(1, ui.camera.zoom / 1.4))}
+          title="Zoom Out (-)"
+          className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
+          style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+        <button
+          onClick={() => setCamera(0, 0, 1.05)}
+          title="Fit Full Map (0)"
+          className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
+          style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
+        >
+          <RotateCcw className="w-4 h-4" />
+        </button>
+        {ui.camera.zoom < 14 && ui.selectedTargetKey && (
+          <button
+            onClick={() => {
+              const s = bundle?.sams?.find((x) => x.key === ui.selectedTargetKey) ?? bundle?.bases?.find((x) => x.key === ui.selectedTargetKey);
+              if (s) setCamera(s.x, s.z, 24);
+            }}
+            title="Zoom to Pad Blueprint (24×)"
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer backdrop-blur-md"
+            style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>24×</span>
+          </button>
+        )}
+      </div>
+
+      {/* Bottom-Left Quick Layer & Threat LOS Dock + Scale Bar */}
+      <div className="absolute bottom-12 left-3 right-3 flex flex-wrap items-end justify-between gap-2 pointer-events-none z-10">
+        <div className="flex flex-col gap-1.5 pointer-events-auto">
+          {/* Expanded Threat LOS Altitude Pills & Color Key */}
+          {ui.layers.los && (
+            <div
+              className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac shadow-lg w-fit"
+              style={{ backgroundColor: 'rgba(8, 16, 28, 0.92)', borderColor: '#f97316', color: '#e2e8f0' }}
+            >
+              <span className="text-orange-300 font-bold uppercase mr-0.5">
+                {loadingLos ? 'LOS...' : 'LOS Alt:'}
+              </span>
+              {LOS_ALT_PRESETS.map((p) => {
+                const active = Math.round(ui.layers.losAltM) === p.m;
+                return (
+                  <button
+                    key={p.m}
+                    onClick={() => toggleLayer('losAltM', p.m)}
+                    className="px-1.5 py-0.5 rounded border cursor-pointer font-bold"
+                    style={{
+                      backgroundColor: active ? 'rgba(249, 115, 22, 0.28)' : 'rgba(15, 23, 42, 0.9)',
+                      borderColor: active ? '#f97316' : 'var(--border)',
+                      color: active ? '#fed7aa' : '#94a3b8',
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+              <span className="h-3 w-px bg-slate-700 mx-0.5" />
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-red-500 inline-block" />SHORAD</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-orange-500 inline-block" />LR</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-sky-400 inline-block" />Ship</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-fuchsia-500 inline-block" />Multi</span>
+            </div>
+          )}
+
+          {/* 1-Click Quick Layer Pills */}
+          <div
+            className="flex flex-wrap items-center gap-1 p-1 rounded-lg border backdrop-blur-md text-[10px] shadow-lg w-fit"
+            style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)' }}
+          >
+            <button
+              onClick={() => toggleLayer('los')}
+              title="Toggle Terrain-Masked Threat LOS (L)"
+              className="px-2 py-1 rounded font-bold cursor-pointer border"
+              style={{
+                backgroundColor: ui.layers.los ? 'rgba(249, 115, 22, 0.24)' : 'transparent',
+                borderColor: ui.layers.los ? '#f97316' : 'transparent',
+                color: ui.layers.los ? '#fdba74' : '#94a3b8',
+              }}
+            >
+              Threat LOS <span className="opacity-50 font-mono-tac">L</span>
+            </button>
+            <span className="h-3.5 w-px bg-slate-700" />
+            {quickLayers.map((ql) => {
+              const on = Boolean(ui.layers[ql.key]);
+              return (
+                <button
+                  key={ql.key}
+                  onClick={() => toggleLayer(ql.key)}
+                  className="px-1.5 py-1 rounded font-semibold cursor-pointer border transition"
+                  style={{
+                    backgroundColor: on ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                    borderColor: on ? 'rgba(56, 189, 248, 0.45)' : 'transparent',
+                    color: on ? '#bae6fd' : '#64748b',
+                  }}
+                >
+                  {ql.label}
+                  {ql.hotkey && <span className="ml-1 opacity-50 font-mono-tac">{ql.hotkey}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scale Bar + Legend Toggle */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <div
+            className="px-2.5 py-1 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac flex items-center gap-2"
+            style={{ backgroundColor: 'rgba(8, 16, 28, 0.86)', borderColor: 'var(--border)', color: '#cbd5e1' }}
+          >
+            <div className="h-1.5 border-b-2 border-l-2 border-r-2 border-cyan-300" style={{ width: scaleBar.px }} />
+            <span>{scaleBar.label}</span>
+          </div>
+          <button
+            onClick={() => setLegendOpen((o) => !o)}
+            title="Map Symbol Legend & Hotkeys"
+            className="p-1.5 rounded-lg border backdrop-blur-md cursor-pointer"
+            style={{
+              backgroundColor: legendOpen ? 'var(--accent-soft)' : 'rgba(8, 16, 28, 0.86)',
+              borderColor: legendOpen ? 'var(--accent)' : 'var(--border)',
+              color: legendOpen ? 'var(--accent)' : '#cbd5e1',
+            }}
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Symbol Legend Popover */}
+      {legendOpen && (
+        <div
+          className="absolute bottom-24 right-3 w-64 p-3 rounded-xl border shadow-2xl text-[11px] space-y-2 z-20 backdrop-blur-md"
+          style={{ backgroundColor: 'rgba(8, 16, 28, 0.96)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
+        >
+          <div className="flex items-center justify-between font-bold text-xs text-cyan-300">
+            <span>Symbol Legend &amp; Shortcuts</span>
+            <button onClick={() => setLegendOpen(false)} className="cursor-pointer text-slate-400 hover:text-white"><X className="w-3.5 h-3.5" /></button>
+          </div>
+          <div className="grid grid-cols-2 gap-y-1 text-[10px]">
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block border border-white" style={{ backgroundColor: ui.layers.liveEnemyAirColor || '#ff2e97', clipPath: 'polygon(50% 0%, 100% 100%, 50% 72%, 0% 100%)' }} />
+              Enemy Jet + Vec
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block rounded-t-full bg-red-500 border border-white" />
+              AA / SAM Dome
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block bg-purple-400 border border-white" style={{ clipPath: 'polygon(50% 0%, 100% 100%, 0% 100%)' }} />
+              Radar Emitter
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block bg-yellow-400 border border-slate-900" style={{ clipPath: 'polygon(50% 0%, 100% 42%, 88% 100%, 12% 100%, 0% 42%)' }} />
+              Ammo Warehouse
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block rounded-sm bg-orange-400 border border-slate-900" />
+              Fuel / Tank Depot
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block bg-rose-500 border border-yellow-200" style={{ clipPath: 'polygon(50% 0%, 100% 38%, 81% 100%, 19% 100%, 0% 38%)' }} />
+              Stronghold / Base
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block bg-rose-500 border border-white" style={{ clipPath: 'polygon(50% 0%, 95% 35%, 80% 100%, 20% 100%, 5% 35%)' }} />
+              Warship / Carrier
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="w-2.5 h-2.5 inline-block bg-orange-600 border border-slate-900" />
+              Armor / Convoy
+            </span>
+          </div>
+          <div className="pt-1.5 border-t border-slate-700 text-[10px] space-y-0.5 font-mono-tac text-slate-300">
+            <div><b className="text-amber-300">R</b> Ruler/LOS · <b className="text-amber-300">F</b> Follow Live · <b className="text-amber-300">L</b> Threat LOS</div>
+            <div><b className="text-amber-300">S</b> Rings · <b className="text-amber-300">T</b> Topo · <b className="text-amber-300">G</b> Grid · <b className="text-amber-300">0</b> Fit</div>
+          </div>
+        </div>
+      )}
+
+      {/* Right-Click Context Menu */}
+      {ctxMenu && (
+        <div
+          className="fixed z-40 w-52 py-1 rounded-lg border shadow-2xl text-xs backdrop-blur-md"
+          style={{
+            left: Math.min(window.innerWidth - 220, ctxMenu.sx + (containerRef.current?.getBoundingClientRect().left ?? 0)),
+            top: Math.min(window.innerHeight - 210, ctxMenu.sy + (containerRef.current?.getBoundingClientRect().top ?? 0)),
+            backgroundColor: 'rgba(8, 16, 28, 0.97)',
+            borderColor: 'var(--border-strong)',
+            color: '#f1f5f9',
+          }}
+        >
+          {ctxMenu.targetKey && (
+            <>
+              <button
+                onClick={() => {
+                  selectTarget(ctxMenu.targetKey!);
+                  setCamera(ctxMenu.wx, ctxMenu.wz, 24);
+                  setInspectorTab('inspect');
+                  setDrawerOpen(true);
+                  setCtxMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer font-semibold text-cyan-300"
+              >
+                Inspect &amp; 24× Blueprint
+              </button>
+              <button
+                onClick={() => {
+                  toggleKilled(ctxMenu.targetKey!);
+                  setCtxMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
+              >
+                {killedSet.has(ctxMenu.targetKey) ? 'Restore Active Site' : 'Mark Site Destroyed'}
+              </button>
+              <div className="my-1 border-t border-slate-700" />
+            </>
+          )}
+          <button
+            onClick={() => {
+              setRulerMode(true);
+              setRulerCoords({ x0: ctxMenu.wx, z0: ctxMenu.wz, x1: ctxMenu.wx, z1: ctxMenu.wz });
+              setCtxMenu(null);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
+          >
+            Measure LOS From Here
+          </button>
+          <button
+            onClick={() => {
+              void probeMapPhysics({
+                mapId: ui.mapId,
+                mirror: ui.mirror,
+                myTeam: ui.myTeam,
+                altM: ui.layers.losAltM || 1500,
+                x: ctxMenu.wx,
+                z: ctxMenu.wz,
+                killedIds: ui.killedIds,
+              }).then((res) => {
+                if (res) {
+                  addToast({
+                    title: `${res.grid}-KP${res.kp} · Elev ${Math.round(res.elevM)} m`,
+                    message: res.exposedBy?.length
+                      ? `Exposed @ ${Math.round(ui.layers.losAltM)}m to: ${res.exposedBy.slice(0, 2).join(', ')}`
+                      : `Clear / Masked @ ${Math.round(ui.layers.losAltM)}m (nearest: ${res.nearestThreat ?? 'none'} ${res.nearestThreatKm ?? 0}km)`,
+                    level: res.inShorad ? 'error' : res.lrSamLosCount > 0 ? 'warn' : 'success',
+                  });
+                }
+              });
+              setCtxMenu(null);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
+          >
+            Probe Elev &amp; Threat LOS
+          </button>
+          <button
+            onClick={() => {
+              const g = formatGridKeypad(ctxMenu.wx, ctxMenu.wz, assets.minKm, assets.spanKm);
+              void navigator.clipboard?.writeText(`${g.full} (${ctxMenu.wx.toFixed(2)}, ${ctxMenu.wz.toFixed(2)} km)`);
+              addToast({ title: 'Copied Grid-KP', message: g.full, level: 'info' });
+              setCtxMenu(null);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
+          >
+            Copy WT Grid-KP
+          </button>
+          <button
+            onClick={() => { setCamera(0, 0, 1.05); setCtxMenu(null); }}
+            className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer text-slate-400"
+          >
+            Reset View (0)
+          </button>
+        </div>
+      )}
+
+      {/* Hover Tooltip */}
+      {hovered && !ctxMenu && (
+        <div
+          className="absolute pointer-events-none z-20 max-w-xs px-3 py-2 rounded-lg border shadow-xl text-xs"
+          style={{
+            left: Math.min(size.w - 260, hovered.x + 14),
+            top: Math.max(10, hovered.y - 12),
+            backgroundColor: 'rgba(8, 16, 28, 0.94)',
+            borderColor: 'var(--accent)',
+            color: '#f8fafc',
+          }}
+        >
+          <div className="font-bold text-cyan-300">{hovered.item.title}</div>
+          {hovered.item.subtitle && <div className="text-[11px] font-mono-tac text-amber-300">{hovered.item.subtitle}</div>}
+          {hovered.item.body && <div className="text-[11px] text-slate-300 mt-1 whitespace-pre-wrap">{hovered.item.body}</div>}
+        </div>
+      )}
+
+      {/* Bottom Live Cursor Telemetry Bar */}
+      <div
+        className="absolute bottom-2.5 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border backdrop-blur-md text-[11px] font-mono-tac pointer-events-none"
+        style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border)', color: '#cbd5e1' }}
+      >
+        <div className="flex items-center gap-3.5">
+          <span className="flex items-center gap-1.5 text-cyan-300 font-bold">
+            <Crosshair className="w-3.5 h-3.5" />
+            {cursorGrid ? `${cursorGrid.full} (${keypadLabel(cursorGrid.kp)})` : '---'}
+          </span>
+          {cursorElevM !== null && (
+            <span className="text-emerald-300 font-bold">Elev {Math.round(cursorElevM)}m</span>
+          )}
+          <span className="hidden sm:inline">
+            X {cursorWorld ? cursorWorld.x.toFixed(1) : '0.0'} · Z {cursorWorld ? cursorWorld.z.toFixed(1) : '0.0'} km
+          </span>
+          <span className="text-amber-300">{ui.camera.zoom.toFixed(1)}×</span>
+          {ui.camera.zoom >= 14 && (
+            <span className="text-emerald-300 font-semibold">PAD BLUEPRINT</span>
+          )}
+        </div>
+        <div className="text-slate-400 truncate max-w-sm">
+          {hovered ? hovered.item.title : 'Right-click menu · R Ruler/LOS · L Threat LOS'}
+        </div>
+      </div>
+    </div>
+  );
+};
