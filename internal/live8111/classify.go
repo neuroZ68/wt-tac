@@ -37,6 +37,9 @@ func ClassifyLiveCategory(objType, icon string) string {
 	if ic == "player" {
 		return "player"
 	}
+	if t == "point_of_interest" || ic == "point_of_interest" {
+		return "spi"
+	}
 	switch t {
 	case "airfield":
 		return "airfield"

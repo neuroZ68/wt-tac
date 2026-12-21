@@ -207,6 +207,21 @@ func runAnalyze(target, focusPlayer string, extraDirs []string, cacheDir string,
 	}
 }
 
+func buildMatcher(eng *strategy.Engine) live8111.MapMatcher {
+	if eng == nil {
+		return nil
+	}
+	var allBundles []*model.NEMapBundle
+	for _, cfg := range eng.ListMaps() {
+		for _, mir := range []bool{false, true} {
+			if b, bErr := eng.GetMapBundle(cfg.ID, mir); bErr == nil && b != nil {
+				allBundles = append(allBundles, b)
+			}
+		}
+	}
+	return live8111.NewNEBundleMatcher(allBundles)
+}
+
 func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrowser bool) {
 	eng := buildStrategy(assetsDir)
 	store := uistate.NewStore()
@@ -214,17 +229,7 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 	if cacheDir != "" {
 		live.MapCacheDir = filepath.Join(cacheDir, "maps")
 	}
-	if eng != nil {
-		var allBundles []*model.NEMapBundle
-		for _, cfg := range eng.ListMaps() {
-			for _, mir := range []bool{false, true} {
-				if b, bErr := eng.GetMapBundle(cfg.ID, mir); bErr == nil && b != nil {
-					allBundles = append(allBundles, b)
-				}
-			}
-		}
-		live.Matcher = live8111.NewNEBundleMatcher(allBundles)
-	}
+	live.Matcher = buildMatcher(eng)
 	appCtx := mcp.NewAppContext(cacheDir, assetsDir, extraDirs, port, eng, store, live)
 
 	bgCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -357,6 +362,7 @@ func runMCP(assetsDir, cacheDir string, extraDirs []string, port int) {
 	if cacheDir != "" {
 		live.MapCacheDir = filepath.Join(cacheDir, "maps")
 	}
+	live.Matcher = buildMatcher(eng)
 	appCtx := mcp.NewAppContext(cacheDir, assetsDir, extraDirs, port, eng, store, live)
 
 	// Probe whether a live wt-tac HTTP UI server is already running on port

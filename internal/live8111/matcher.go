@@ -3,6 +3,7 @@ package live8111
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/wttac/wt-tac/internal/model"
 )
@@ -22,7 +23,60 @@ type MapMatcher interface {
 	MatchLive(minKm, maxKm, spanKm float64, objs []model.LiveObj) DetectedMatch
 }
 
-// NEBundleMatcher fingerprints live 8111 airfields and secondary anchors (SAM/radar/ships)
+// HintAwareMatcher extends MapMatcher with an optional playerTeamHint (1=REDFOR, 2=BLUFOR)
+// and active bundle lookup for precision SPI meter offsets and SAM kill attribution.
+type HintAwareMatcher interface {
+	MapMatcher
+	MatchLiveWithHint(minKm, maxKm, spanKm float64, objs []model.LiveObj, playerTeamHint int) DetectedMatch
+	GetBundle(mapID string, mirror bool) *model.NEMapBundle
+}
+
+// InferTeamFromCraft returns the Nuclear Escalation faction team (1=REDFOR, 2=BLUFOR, 0=unknown)
+// from War Thunder's /indicators "type" aircraft model string (e.g. "su_30sm2", "j_15t", "f_15ex").
+func InferTeamFromCraft(craft string) int {
+	c := strings.ToLower(strings.TrimSpace(craft))
+	if c == "" {
+		return 0
+	}
+	// Explicit nation suffixes take priority for export aircraft (e.g. German MiG-29G, ROC F-16 MLU).
+	for _, tok := range []string{"_china", "_cn", "_plaa", "_ussr", "_ru", "f_16a_block_20_mlu", "mirage_2000_5ei"} {
+		if strings.Contains(c, tok) {
+			return 1
+		}
+	}
+	for _, tok := range []string{"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan", "_sweden", "_israel", "_hungary", "_finland", "_poland", "mig_29g", "mig_29_9_12_g", "su_30mkm", "su_22um3k"} {
+		if strings.Contains(c, tok) {
+			return 2
+		}
+	}
+
+	// Standard BLUFOR airframes (Team 2) — checked before generic j_ so jas39 / saab_j35 stay BLUFOR.
+	for _, pfx := range []string{
+		"f_", "f-", "fa_", "fa-", "ef_2000", "ef-2000", "eurofighter", "typhoon",
+		"rafale", "mirage", "saab_", "jas39", "jas_39", "gripen", "tornado",
+		"harrier", "av_8", "av-8", "a_10", "a-10", "a_7", "a_6", "a_4", "kfir",
+		"ah_", "ah-", "tiger_", "lynx", "rooivalk", "a129", "mangusta", "mh_60",
+		"f14", "f15", "f16", "f18", "f20", "f22", "f35", "b_52", "b_1", "b_2",
+	} {
+		if strings.HasPrefix(c, pfx) {
+			return 2
+		}
+	}
+
+	// Standard REDFOR airframes (Team 1) — USSR / Russia + China.
+	for _, pfx := range []string{
+		"su_", "su-", "mig_", "mig-", "j_", "j-", "jh_", "jh-", "jf_", "jf-",
+		"q_5", "q-5", "yak_", "yak-", "ka_", "ka-", "mi_", "mi-",
+		"z_10", "z-10", "z_19", "z-19", "z_9", "tu_", "il_",
+	} {
+		if strings.HasPrefix(c, pfx) {
+			return 1
+		}
+	}
+	return 0
+}
+
+// NEBundleMatcher fingerprints live 8111 airfields and secondary anchors (SAM/radar/ships/bases)
 // against all loaded Nuclear Escalation map bundles (Std + Mirror).
 type NEBundleMatcher struct {
 	bundles []*model.NEMapBundle
@@ -39,7 +93,21 @@ func NewNEBundleMatcher(bundles []*model.NEMapBundle) *NEBundleMatcher {
 	return &NEBundleMatcher{bundles: cp}
 }
 
+// GetBundle returns the loaded NEMapBundle matching mapID and mirror, or nil if absent.
+func (m *NEBundleMatcher) GetBundle(mapID string, mirror bool) *model.NEMapBundle {
+	for _, b := range m.bundles {
+		if b.MapID == mapID && b.Mirror == mirror {
+			return b
+		}
+	}
+	return nil
+}
+
 func (m *NEBundleMatcher) MatchLive(minKm, maxKm, spanKm float64, objs []model.LiveObj) DetectedMatch {
+	return m.MatchLiveWithHint(minKm, maxKm, spanKm, objs, 0)
+}
+
+func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs []model.LiveObj, playerTeamHint int) DetectedMatch {
 	fallback := DetectedMatch{
 		MapID:   "live_wt",
 		Mode:    "live_wt",
@@ -52,15 +120,16 @@ func (m *NEBundleMatcher) MatchLive(minKm, maxKm, spanKm float64, objs []model.L
 	type anchor struct {
 		x, z float64
 		side string
+		cat  string
 	}
 	var afAnchors []anchor
 	var secAnchors []anchor
 	for _, o := range objs {
 		switch o.Category {
 		case "airfield":
-			afAnchors = append(afAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side})
-		case "aa", "radar", "ship_warship", "ship_carrier":
-			secAnchors = append(secAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side})
+			afAnchors = append(afAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side, cat: o.Category})
+		case "aa", "radar", "ship_warship", "ship_carrier", "stronghold", "warehouse_fuel", "warehouse_ammo", "warehouse_tank":
+			secAnchors = append(secAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side, cat: o.Category})
 		}
 	}
 	if len(afAnchors) == 0 && len(secAnchors) == 0 {
@@ -98,15 +167,19 @@ func (m *NEBundleMatcher) MatchLive(minKm, maxKm, spanKm float64, objs []model.L
 			}
 
 			secHits := 0
-			// Secondary anchors: SAMs, Radars, and Ships (also disambiguates tight pairs)
+			secColorHits := 0
+			// Secondary anchors: SAMs, Radars, Ships, and Bases (also checks side alignment)
 			for i, sa := range secAnchors {
 				if i >= 60 {
 					break
 				}
+				isObjFriendly := sa.side == "friendly" || sa.side == "squad" || sa.side == "player"
 				hit := false
+				sideOK := false
 				for _, s := range b.SAMs {
 					if math.Hypot(s.XKm-sa.x, s.ZKm-sa.z) <= 3.0 {
 						hit = true
+						sideOK = (s.Team == myTeam && isObjFriendly) || (s.Team != myTeam && sa.side == "enemy")
 						break
 					}
 				}
@@ -114,6 +187,7 @@ func (m *NEBundleMatcher) MatchLive(minKm, maxKm, spanKm float64, objs []model.L
 					for _, r := range b.AEWs {
 						if math.Hypot(r.XKm-sa.x, r.ZKm-sa.z) <= 3.0 {
 							hit = true
+							sideOK = (r.Team == myTeam && isObjFriendly) || (r.Team != myTeam && sa.side == "enemy")
 							break
 						}
 					}
@@ -122,18 +196,39 @@ func (m *NEBundleMatcher) MatchLive(minKm, maxKm, spanKm float64, objs []model.L
 					for _, sh := range b.Ships {
 						if math.Hypot(sh.XKm-sa.x, sh.ZKm-sa.z) <= 4.0 {
 							hit = true
+							sideOK = (sh.Team == myTeam && isObjFriendly) || (sh.Team != myTeam && sa.side == "enemy")
+							break
+						}
+					}
+				}
+				if !hit {
+					for _, bs := range b.Bases {
+						if math.Hypot(bs.XKm-sa.x, bs.ZKm-sa.z) <= 3.0 {
+							hit = true
+							sideOK = (bs.Team == myTeam && isObjFriendly) || (bs.Team != myTeam && sa.side == "enemy")
 							break
 						}
 					}
 				}
 				if hit {
 					secHits++
+					if sideOK {
+						secColorHits++
+					}
 				}
 			}
 
-			score := posHits*10 + colorHits*4 + secHits
-			if myTeam == 2 {
-				score++ // Tie-break symmetric Std+REDFOR vs Mirror+BLUFOR in favor of BLUFOR perspective
+			score := posHits*10 + colorHits*4 + secHits + secColorHits
+			// Deterministic symmetry breaker: when we know the player's actual faction from
+			// /indicators "type" (e.g. Su-30SM2/J-15T = Team 1 REDFOR vs F-15EX/F-35A = Team 2 BLUFOR)
+			// or confirmed /hudmsg enemy SAM kills, break Std+REDFOR vs Mirror+BLUFOR cleanly!
+			if playerTeamHint == 1 || playerTeamHint == 2 {
+				if myTeam == playerTeamHint {
+					score += 20
+				}
+			} else if myTeam == 2 {
+				// No hint available yet: tie-break symmetric Std+REDFOR vs Mirror+BLUFOR in favor of BLUFOR perspective
+				score++
 			}
 			if score > bestScore {
 				bestScore = score

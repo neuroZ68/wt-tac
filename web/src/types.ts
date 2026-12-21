@@ -723,6 +723,69 @@ export interface LiveBanditBRA {
   zKm: number;
 }
 
+export interface LiveSPI {
+  xKm: number;
+  zKm: number;
+  grid?: string;
+  targetKey?: string;
+  targetLabel?: string;
+  targetKind?: 'sam' | 'aew' | 'base' | 'ship' | string;
+  targetXKm?: number;
+  targetZKm?: number;
+  subRole?: string;
+  subLabel?: string;
+  subXKm?: number;
+  subZKm?: number;
+  distM: number;
+  dxM: number;
+  dzM: number;
+  bearingDeg: number;
+  bearingCard?: string;
+  quality: 'dead_on' | 'close' | 'offset' | 'free' | string;
+}
+
+export interface LiveHotSam {
+  siteKey: string;
+  siteLabel: string;
+  system: string;
+  xKm: number;
+  zKm: number;
+  kills: number;
+  intercepts: number;
+  lastTimeSec: number;
+  lastVictim?: string;
+  confidence: 'high' | 'medium' | 'low' | string;
+}
+
+export interface LiveSamDeath {
+  id: number;
+  timeSec: number;
+  killerSystem: string;
+  victim: string;
+  craft?: string;
+  xKm?: number;
+  zKm?: number;
+  hasPos: boolean;
+  siteKey?: string;
+  siteLabel?: string;
+  distKm?: number;
+  confidence: 'high' | 'medium' | 'low' | string;
+  isPlayer?: boolean;
+  msg: string;
+}
+
+export interface LiveHudEvent {
+  id: number;
+  timeSec: number;
+  kind: 'sam_kill_air' | 'sam_destroyed' | 'sam_intercept' | string;
+  actor?: string;
+  target?: string;
+  system?: string;
+  siteKey?: string;
+  siteLabel?: string;
+  msg: string;
+}
+
 export interface LiveState {
   connected: boolean;
   inMatch: boolean;
@@ -735,8 +798,13 @@ export interface LiveState {
   detectedMapName?: string;
   detectedMode?: 'nuclear_escalation' | 'live_wt' | string;
   matchSignature?: string;
+  playerCraft?: string;
   enemyCounts?: Record<string, number>;
   nearestBandit?: LiveBanditBRA | null;
+  spi?: LiveSPI | null;
+  hotSams?: Record<string, LiveHotSam>;
+  liveDeaths?: LiveSamDeath[];
+  hudFeed?: LiveHudEvent[];
   playerXKm: number;
   playerZKm: number;
   altM: number;

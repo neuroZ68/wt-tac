@@ -1,8 +1,20 @@
 import React, { useEffect, useMemo } from 'react';
-import { Compass, Crosshair, Fuel, Gauge, Map as MapIcon, Radio, TrendingUp } from 'lucide-react';
+import { Compass, Crosshair, Flame, Fuel, Gauge, Map as MapIcon, Radio, ShieldAlert, Target, TrendingUp } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
 import { classifyLiveObj, isAirCategory, isShipCategory, isWarehouseCategory, liveUnitDisplayName } from '../utils/liveSymbols';
 import { compassHeading, formatGridKeypad } from '../utils/tactical';
+
+function formatMatchClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function oppositeCardinal(card?: string): string {
+  const opp: Record<string, string> = { N: 'S', NE: 'SW', E: 'W', SE: 'NW', S: 'N', SW: 'NE', W: 'E', NW: 'SE' };
+  return (card && opp[card]) || '';
+}
 
 export const LiveView: React.FC = () => {
   const live = useTacStore((s) => s.live);
@@ -10,6 +22,7 @@ export const LiveView: React.FC = () => {
   const setView = useTacStore((s) => s.setView);
   const setMap = useTacStore((s) => s.setMap);
   const setCamera = useTacStore((s) => s.setCamera);
+  const selectTarget = useTacStore((s) => s.selectTarget);
   const toggleLayer = useTacStore((s) => s.toggleLayer);
   const ui = useTacStore((s) => s.ui);
 
@@ -25,18 +38,28 @@ export const LiveView: React.FC = () => {
     ? formatGridKeypad(live.playerXKm, live.playerZKm, live.mapMinKm, live.mapSpanKm || 131.072)
     : null;
 
-  const openOnTacticalMap = (cx?: number, cz?: number, zoom?: number) => {
+  const openOnTacticalMap = (cx?: number, cz?: number, zoom?: number, targetKey?: string) => {
     if (live.detectedMapId) {
       setMap(live.detectedMapId, Boolean(live.detectedMirror), live.detectedMyTeam || ui.myTeam);
     }
     if (!ui.layers.live8111) {
       toggleLayer('live8111', true);
     }
+    if (targetKey) {
+      selectTarget(targetKey);
+    }
     if (typeof cx === 'number' && typeof cz === 'number') {
       setCamera(cx, cz, zoom ?? 3.5);
     }
     setView('tactical');
   };
+
+  const hotSamList = useMemo(() => {
+    if (!live.hotSams) return [];
+    return Object.values(live.hotSams).sort(
+      (a, b) => b.kills * 10 + b.intercepts - (a.kills * 10 + a.intercepts) || b.lastTimeSec - a.lastTimeSec,
+    );
+  }, [live.hotSams]);
 
   const enemyTargets = useMemo(() => {
     if (!live.inMatch || !live.objects) return [];
@@ -52,7 +75,7 @@ export const LiveView: React.FC = () => {
 
     for (const obj of live.objects) {
       const { cat, side } = classifyLiveObj(obj);
-      if (side !== 'enemy' || cat === 'airfield') continue;
+      if (side !== 'enemy' || cat === 'airfield' || cat === 'spi') continue;
       const x = typeof obj.xKm === 'number' ? obj.xKm : live.mapMinKm + obj.x * (live.mapSpanKm || 131.072);
       const z = typeof obj.zKm === 'number' ? obj.zKm : (live.mapMaxKm || 65.536) - obj.y * (live.mapSpanKm || 131.072);
       const rng = Math.hypot(x - live.playerXKm, z - live.playerZKm);
@@ -117,6 +140,11 @@ export const LiveView: React.FC = () => {
                     {live.detectedMapName}
                   </span>
                 )}
+                {live.inMatch && live.playerCraft && (
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-tac bg-sky-500/20 border border-sky-400/50 text-sky-300 uppercase">
+                    {live.playerCraft.replace(/_/g, '-')}
+                  </span>
+                )}
               </h1>
               <p className="text-xs font-mono-tac" style={{ color: 'var(--muted)' }}>
                 {live.inMatch
@@ -137,6 +165,71 @@ export const LiveView: React.FC = () => {
             <span>Open Live AWACS Map</span>
           </button>
         </div>
+
+        {/* Live SPI (point_of_interest) Precision Target Offset Card */}
+        {live.inMatch && live.spi && (() => {
+          const spi = live.spi!;
+          const isDeadOn = spi.quality === 'dead_on';
+          const isClose = spi.quality === 'close';
+          const isOffset = spi.quality === 'offset';
+          const accent = isDeadOn ? '#34d399' : isClose ? '#facc15' : isOffset ? '#fb923c' : '#38bdf8';
+          const bg = isDeadOn
+            ? 'rgba(16, 185, 129, 0.12)'
+            : isClose
+              ? 'rgba(250, 204, 21, 0.12)'
+              : isOffset
+                ? 'rgba(249, 115, 22, 0.12)'
+                : 'rgba(56, 189, 248, 0.10)';
+          const focusX = typeof spi.subXKm === 'number' && spi.subXKm !== 0 ? spi.subXKm : (spi.targetXKm || spi.xKm);
+          const focusZ = typeof spi.subZKm === 'number' && spi.subZKm !== 0 ? spi.subZKm : (spi.targetZKm || spi.zKm);
+          const nudge = oppositeCardinal(spi.bearingCard);
+          return (
+            <div
+              className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+              style={{ backgroundColor: bg, borderColor: accent }}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Target className="w-4 h-4" style={{ color: accent }} />
+                  <span className="text-xs font-extrabold uppercase tracking-wide" style={{ color: accent }}>
+                    Live SPI Crosshair ({spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)} km`})
+                  </span>
+                  <span
+                    className="px-2 py-0.5 rounded font-mono-tac text-[10px] font-bold uppercase"
+                    style={{ backgroundColor: 'rgba(6, 12, 22, 0.78)', color: accent, border: `1px solid ${accent}` }}
+                  >
+                    {isDeadOn
+                      ? 'DEAD ON (<25m) · CLEAR TO RELEASE'
+                      : isClose
+                        ? `CLOSE · NUDGE ${nudge} ~${Math.round(spi.distM)}m`
+                        : isOffset
+                          ? `OFFSET · RE-CLICK ${nudge} ${Math.round(spi.distM)}m`
+                          : 'FREE TERRAIN SPI'}
+                  </span>
+                </div>
+                <div className="text-xs font-mono-tac text-slate-200">
+                  {spi.targetLabel ? (
+                    <>
+                      Target: <b className="text-white">{spi.targetLabel}</b>
+                      {spi.subLabel && <> · Sub-Unit: <b className="text-amber-300">{spi.subLabel}</b></>}
+                      {' · '}Offset: <b style={{ color: accent }}>{Math.round(spi.distM)} m {spi.bearingCard || ''}</b>
+                      {' '}(ΔE {spi.dxM >= 0 ? '+' : ''}{Math.round(spi.dxM)}m, ΔN {spi.dzM >= 0 ? '+' : ''}{Math.round(spi.dzM)}m)
+                    </>
+                  ) : (
+                    <>Coords: ({spi.xKm.toFixed(3)}, {spi.zKm.toFixed(3)} km)</>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => openOnTacticalMap(focusX, focusZ, spi.targetKey && spi.distM <= 1500 ? 24 : 6, spi.targetKey)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:brightness-110 shrink-0"
+                style={{ backgroundColor: accent, color: '#040810' }}
+              >
+                Zoom 24× Pad Blueprint →
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Nearest Bandit BRA Alert */}
         {live.inMatch && live.nearestBandit && (
@@ -226,6 +319,88 @@ export const LiveView: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Live /hudmsg SAM Battle Feed & Confirmed HOT SAM Sites */}
+            {live.inMatch && (hotSamList.length > 0 || (live.hudFeed && live.hudFeed.length > 0)) && (
+              <div
+                className="p-3.5 rounded-xl border space-y-3"
+                style={{ backgroundColor: 'var(--panel)', borderColor: hotSamList.length > 0 ? '#ef4444' : 'var(--border)' }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-rose-300">
+                    <Flame className="w-4 h-4 text-red-400" />
+                    <span>Live SAM Activity &amp; Battle Feed (/hudmsg)</span>
+                  </div>
+                  <span className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
+                    {hotSamList.length} HOT site(s) · {live.hudFeed?.length ?? 0} SAM event(s)
+                  </span>
+                </div>
+
+                {hotSamList.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {hotSamList.map((hs) => (
+                      <button
+                        key={hs.siteKey}
+                        onClick={() => openOnTacticalMap(hs.xKm, hs.zKm, 6, hs.siteKey)}
+                        className="px-2.5 py-1.5 rounded-lg border text-left cursor-pointer hover:brightness-115 flex items-center gap-2 text-[11px]"
+                        style={{ backgroundColor: 'rgba(239, 68, 68, 0.14)', borderColor: '#ef4444' }}
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                        <div>
+                          <div className="font-bold text-red-200">
+                            {hs.siteLabel} <span className="font-mono-tac text-white">{hs.kills > 0 ? `☠${hs.kills}` : ''}{hs.intercepts > 0 ? ` ⚡${hs.intercepts}` : ''}</span>
+                          </div>
+                          <div className="text-[10px] font-mono-tac text-red-300/80">
+                            {hs.system} · {hs.confidence} conf{hs.lastVictim ? ` · Last: ${hs.lastVictim}` : ''}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {live.hudFeed && live.hudFeed.length > 0 && (
+                  <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                    {live.hudFeed.slice(0, 20).map((ev) => {
+                      const isKill = ev.kind === 'sam_kill_air';
+                      const isDestroyed = ev.kind === 'sam_destroyed';
+                      const badgeCol = isKill ? '#ef4444' : isDestroyed ? '#34d399' : '#facc15';
+                      const badgeLbl = isKill ? 'SAM KILL' : isDestroyed ? 'SAM DEAD' : 'INTERCEPT';
+                      const hotTarget = ev.siteKey ? live.hotSams?.[ev.siteKey] : undefined;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="px-2 py-1.5 rounded border flex items-center justify-between gap-2 text-[11px]"
+                          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono-tac text-[10px] text-slate-400 shrink-0">
+                              {formatMatchClock(ev.timeSec)}
+                            </span>
+                            <span
+                              className="px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-bold shrink-0"
+                              style={{ backgroundColor: 'rgba(15,23,42,0.9)', color: badgeCol, border: `1px solid ${badgeCol}` }}
+                            >
+                              {badgeLbl}
+                            </span>
+                            <span className="truncate text-slate-200">{ev.msg}</span>
+                          </div>
+                          {ev.siteLabel && (
+                            <button
+                              onClick={() => hotTarget && openOnTacticalMap(hotTarget.xKm, hotTarget.zKm, 6, ev.siteKey)}
+                              className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold shrink-0 cursor-pointer hover:brightness-125"
+                              style={{ backgroundColor: 'rgba(239,68,68,0.2)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.5)' }}
+                            >
+                              {ev.siteLabel} →
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Live Spotted Enemy Targets Tactical Board */}
             {enemyTargets.length > 0 && (

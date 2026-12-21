@@ -18,6 +18,7 @@ export type LiveUnitCategory =
   | 'armor'
   | 'wheeled'
   | 'airfield'
+  | 'spi'
   | 'other';
 
 export type LiveSide = 'player' | 'friendly' | 'squad' | 'enemy';
@@ -66,6 +67,7 @@ export function classifyLiveObj(obj: LiveObj): { cat: LiveUnitCategory; side: Li
     const t = (obj.type || '').toLowerCase();
     const ic = (obj.icon || '').toLowerCase();
     if (ic === 'player') cat = 'player';
+    else if (t === 'point_of_interest' || ic === 'point_of_interest') cat = 'spi';
     else if (t === 'airfield') cat = 'airfield';
     else if (t === 'bombing_point' || t === 'defending_point' || t === 'capture_zone') cat = 'stronghold';
     else if (t === 'aircraft') {
@@ -139,6 +141,8 @@ export function liveUnitDisplayName(obj: LiveObj): { title: string; shortTag: st
       return { title: `Wheeled / Convoy (${ic})`, shortTag: 'TRK', group: 'armor', badgeColor: '#d97706' };
     case 'airfield':
       return { title: 'Airfield', shortTag: 'AF', group: 'airfield', badgeColor: '#22d3ee' };
+    case 'spi':
+      return { title: 'Target Point (SPI)', shortTag: 'SPI', group: 'spi', badgeColor: '#34d399' };
     default:
       return { title: ic, shortTag: ic.slice(0, 4).toUpperCase(), group: 'other', badgeColor: '#94a3b8' };
   }

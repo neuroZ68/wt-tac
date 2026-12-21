@@ -900,9 +900,23 @@ export const TacticalMapCanvas: React.FC = () => {
           const [sx, sy] = worldToScreen(s.x, s.z, vp);
           const isFocus = activeFocusKey === s.key;
           const dead = killedSet.has(s.key);
+          const hotSam = ui.layers.live8111 && live.inMatch && isEnemy && !dead ? live.hotSams?.[s.key] : undefined;
 
           ctx.save();
           ctx.globalAlpha = dead ? 0.48 : 1;
+
+          if (hotSam && (hotSam.kills > 0 || hotSam.intercepts > 0)) {
+            const pPhase = (Date.now() % 1800) / 1800;
+            const hr = (showBlueprint ? 28 : 13) + pPhase * (showBlueprint ? 12 : 11);
+            ctx.save();
+            ctx.strokeStyle = '#ef4444';
+            ctx.globalAlpha = Math.max(0.18, 0.85 - pPhase * 0.65);
+            ctx.lineWidth = showBlueprint ? 1.8 : 2.2;
+            ctx.beginPath();
+            ctx.arc(sx, sy, hr, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
 
           if (showBlueprint && s.subs && s.subs.length > 0) {
             if (isEnemy && ui.layers.padSplash && ui.camera.zoom >= 16) {
@@ -948,14 +962,19 @@ export const TacticalMapCanvas: React.FC = () => {
               dead,
             });
 
-            if (isFocus || ui.camera.zoom >= 1.8) {
+            if (isFocus || hotSam || ui.camera.zoom >= 1.8) {
+              const hotSuffix = hotSam
+                ? hotSam.kills > 0
+                  ? ` · HOT ☠${hotSam.kills}${hotSam.intercepts > 0 ? ` ⚡${hotSam.intercepts}` : ''}`
+                  : ` · HOT ⚡${hotSam.intercepts}`
+                : '';
               labelQueue.push({
-                priority: isFocus ? 100 : s.isLong ? 66 : 58,
+                priority: hotSam ? 98 : isFocus ? 100 : s.isLong ? 66 : 58,
                 ax: sx, ay: sy,
-                text: dead ? `${s.lbl} ✕` : s.lbl,
-                color: dead ? '#94a3b8' : isLight ? '#0f172a' : '#f8fafc',
-                border: isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
-                force: isFocus,
+                text: dead ? `${s.lbl} ✕` : `${s.lbl}${hotSuffix}`,
+                color: dead ? '#94a3b8' : hotSam ? '#fecaca' : isLight ? '#0f172a' : '#f8fafc',
+                border: hotSam ? '#ef4444' : isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
+                force: isFocus || Boolean(hotSam),
               });
             }
           }
@@ -963,9 +982,9 @@ export const TacticalMapCanvas: React.FC = () => {
 
           hits.push({
             x: sx, y: sy, r: Math.max(11, Math.round(12 * iconScale)),
-            title: `${s.lbl} (${s.sys})${dead ? ' [DESTROYED]' : ''}`,
+            title: `${s.lbl} (${s.sys})${dead ? ' [DESTROYED]' : hotSam ? ` [HOT · ${hotSam.kills}K/${hotSam.intercepts}I]` : ''}`,
             subtitle: `${s.g}-KP${s.kp} · Cover: ${s.cov}`,
-            body: `Elev ${Math.round(s.y)}m · Click to inspect · Dbl-click 24× blueprint`,
+            body: `${hotSam ? `ACTIVE FIRE: ${hotSam.kills} air kill(s), ${hotSam.intercepts} intercept(s)${hotSam.lastVictim ? ` · Last: ${hotSam.lastVictim}` : ''}\n` : ''}Elev ${Math.round(s.y)}m · Click to inspect · Dbl-click 24× blueprint`,
             targetKey: s.key,
             worldX: s.x, worldZ: s.z,
           });
@@ -1204,7 +1223,7 @@ export const TacticalMapCanvas: React.FC = () => {
 
       for (const obj of live.objects ?? []) {
         const { cat, side } = classifyLiveObj(obj);
-        if (side === 'player') continue;
+        if (side === 'player' || cat === 'spi') continue;
         const [oxKm, ozKm] = toLiveWorld(obj);
         const [ox, oy] = worldToScreen(oxKm, ozKm, vp);
         const item: LiveItem = { obj, cat, side, oxKm, ozKm, ox, oy };
@@ -1384,6 +1403,151 @@ export const TacticalMapCanvas: React.FC = () => {
         border: '#39ff88',
         force: true,
       });
+
+      // Pass 5b: Live Attributed Friendly/Player SAM Death Markers (/hudmsg + vanished blip)
+      if (live.liveDeaths && live.liveDeaths.length > 0) {
+        ctx.save();
+        for (const d of live.liveDeaths) {
+          if (!d.hasPos || typeof d.xKm !== 'number' || typeof d.zKm !== 'number') continue;
+          const [dx, dy] = worldToScreen(d.xKm, d.zKm, vp);
+          const hot = d.siteKey ? live.hotSams?.[d.siteKey] : undefined;
+          if (hot && ui.camera.zoom >= 1.5) {
+            const [hx, hy] = worldToScreen(hot.xKm, hot.zKm, vp);
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.42)';
+            ctx.lineWidth = 1.2;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(hx, hy);
+            ctx.lineTo(dx, dy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          const r = d.isPlayer ? 7.5 : 5.5;
+          ctx.strokeStyle = 'rgba(6, 12, 22, 0.92)';
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.moveTo(dx - r, dy - r); ctx.lineTo(dx + r, dy + r);
+          ctx.moveTo(dx + r, dy - r); ctx.lineTo(dx - r, dy + r);
+          ctx.stroke();
+          ctx.strokeStyle = d.isPlayer ? '#facc15' : '#ef4444';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(dx - r, dy - r); ctx.lineTo(dx + r, dy + r);
+          ctx.moveTo(dx + r, dy - r); ctx.lineTo(dx - r, dy + r);
+          ctx.stroke();
+
+          const mm = String(Math.floor(d.timeSec / 60)).padStart(2, '0');
+          const ss = String(d.timeSec % 60).padStart(2, '0');
+          hits.push({
+            x: dx,
+            y: dy,
+            r: 10,
+            title: `SAM Kill (${mm}:${ss}): ${d.killerSystem}`,
+            subtitle: `${d.victim}${d.craft ? ` (${d.craft})` : ''}`,
+            body: d.siteLabel
+              ? `Attributed to ${d.siteLabel} (${d.distKm?.toFixed(1) ?? '?'} km · ${d.confidence} conf)`
+              : d.msg,
+            targetKey: d.siteKey,
+            worldX: d.xKm,
+            worldZ: d.zKm,
+          });
+        }
+        ctx.restore();
+      }
+
+      // Pass 5c: Live point_of_interest (SPI) Precision Crosshair & Exact Meter-Offset Vector
+      if (live.spi) {
+        const spi = live.spi;
+        const [spix, spiy] = worldToScreen(spi.xKm, spi.zKm, vp);
+        const spiCol =
+          spi.quality === 'dead_on'
+            ? '#34d399'
+            : spi.quality === 'close'
+              ? '#facc15'
+              : spi.quality === 'offset'
+                ? '#fb923c'
+                : '#38bdf8';
+
+        ctx.save();
+        // Vector from SPI crosshair to exact matched enemy SAM / radar sub-unit
+        const refX = typeof spi.subXKm === 'number' && spi.subXKm !== 0 ? spi.subXKm : spi.targetXKm;
+        const refZ = typeof spi.subZKm === 'number' && spi.subZKm !== 0 ? spi.subZKm : spi.targetZKm;
+        if (spi.targetKey && typeof refX === 'number' && typeof refZ === 'number' && spi.distM <= 1500) {
+          const [rx, ry] = worldToScreen(refX, refZ, vp);
+          ctx.strokeStyle = spiCol;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(spix, spiy);
+          ctx.lineTo(rx, ry);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Highlight ring on matched sub-unit radar / pad center
+          ctx.strokeStyle = spiCol;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(rx, ry, ui.camera.zoom >= 14 ? 9 : 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Precision Military SPI Reticle (outer diamond + crosshair ticks + hollow center pixel)
+        const arm = 12;
+        const gap = 4;
+        ctx.strokeStyle = 'rgba(4, 8, 16, 0.9)';
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(spix, spiy - arm); ctx.lineTo(spix, spiy - gap);
+        ctx.moveTo(spix, spiy + gap); ctx.lineTo(spix, spiy + arm);
+        ctx.moveTo(spix - arm, spiy); ctx.lineTo(spix - gap, spiy);
+        ctx.moveTo(spix + gap, spiy); ctx.lineTo(spix + arm, spiy);
+        ctx.stroke();
+
+        ctx.strokeStyle = spiCol;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(spix, spiy - 8); ctx.lineTo(spix + 8, spiy); ctx.lineTo(spix, spiy + 8); ctx.lineTo(spix - 8, spiy); ctx.closePath();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(spix, spiy - arm); ctx.lineTo(spix, spiy - gap);
+        ctx.moveTo(spix, spiy + gap); ctx.lineTo(spix, spiy + arm);
+        ctx.moveTo(spix - arm, spiy); ctx.lineTo(spix - gap, spiy);
+        ctx.moveTo(spix + gap, spiy); ctx.lineTo(spix + arm, spiy);
+        ctx.stroke();
+        ctx.restore();
+
+        const spiTag = spi.targetLabel && spi.distM <= 1500
+          ? `SPI ${Math.round(spi.distM)}m ${spi.bearingCard || ''} → ${spi.targetLabel}${spi.subLabel ? ` ${spi.subLabel}` : ''}`
+          : `SPI ${spi.grid || ''}`;
+        liveLabelQueue.push({
+          priority: 99,
+          ax: spix,
+          ay: spiy,
+          text: spiTag.trim(),
+          color: spiCol,
+          border: spiCol,
+          force: true,
+        });
+
+        hits.push({
+          x: spix,
+          y: spiy,
+          r: 14,
+          title: `Live SPI (${spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)}`})`,
+          subtitle: spi.targetLabel
+            ? `${spi.targetLabel}${spi.subLabel ? ` · ${spi.subLabel}` : ''} · ${Math.round(spi.distM)} m ${spi.bearingCard || ''}`
+            : 'Open-terrain SPI',
+          body: spi.quality === 'dead_on'
+            ? 'DEAD ON (< 25 m) — Clear for JSOW / GBU / LD-10 release'
+            : spi.quality === 'close'
+              ? `CLOSE (${Math.round(spi.distM)} m, ΔE ${Math.round(spi.dxM)}m / ΔN ${Math.round(spi.dzM)}m) — Zoom 24× to verify`
+              : `Offset ${Math.round(spi.distM)} m ${spi.bearingCard || ''} from nearest enemy site`,
+          targetKey: spi.targetKey,
+          worldX: spi.xKm,
+          worldZ: spi.zKm,
+        });
+      }
 
       // Render all live labels using collision-free zoom-adaptive pill placement!
       liveLabelQueue.sort((a, b) => b.priority - a.priority);
@@ -1776,11 +1940,59 @@ export const TacticalMapCanvas: React.FC = () => {
               <i className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block" />
               {live.detectedMapName || 'LIVE'}
             </span>
+            {live.playerCraft && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-sky-300 font-bold uppercase">
+                {live.playerCraft.replace(/_/g, '-')}
+              </span>
+            )}
             <span className="text-slate-600">|</span>
             <span className="text-cyan-300 font-bold">{Math.round(live.altM)}m</span>
             <span className="text-emerald-300">M{live.mach.toFixed(2)}</span>
             <span className="text-amber-300">{String(Math.round(live.headingDeg || 0)).padStart(3, '0')}°</span>
             {live.fuelKg > 0 && <span className="text-slate-300">{Math.round(live.fuelKg)}kg</span>}
+
+            {live.spi && (() => {
+              const spi = live.spi!;
+              const col = spi.quality === 'dead_on' ? '#34d399' : spi.quality === 'close' ? '#facc15' : spi.quality === 'offset' ? '#fb923c' : '#38bdf8';
+              const bg = spi.quality === 'dead_on' ? 'rgba(16,185,129,0.2)' : spi.quality === 'close' ? 'rgba(250,204,21,0.18)' : 'rgba(249,115,22,0.18)';
+              const focusX = (typeof spi.subXKm === 'number' && spi.subXKm !== 0) ? spi.subXKm : (spi.targetXKm || spi.xKm);
+              const focusZ = (typeof spi.subZKm === 'number' && spi.subZKm !== 0) ? spi.subZKm : (spi.targetZKm || spi.zKm);
+              const label = spi.targetLabel && spi.distM <= 1500
+                ? `SPI ${spi.targetLabel}${spi.subLabel ? ` ${spi.subLabel}` : ''} · ${Math.round(spi.distM)}m ${spi.bearingCard || ''}`
+                : `SPI ${spi.grid || ''}`;
+              return (
+                <button
+                  onClick={() => {
+                    if (spi.targetKey) selectTarget(spi.targetKey);
+                    setCamera(focusX, focusZ, spi.targetKey && spi.distM <= 1500 ? 24 : Math.max(ui.camera.zoom, 6));
+                  }}
+                  title="Click to zoom directly onto your live SPI / 24× SAM Pad Blueprint"
+                  className="px-1.5 py-0.5 rounded border font-bold cursor-pointer hover:brightness-125"
+                  style={{ backgroundColor: bg, borderColor: col, color: col }}
+                >
+                  {label} [24×]
+                </button>
+              );
+            })()}
+
+            {live.hotSams && Object.keys(live.hotSams).length > 0 && (() => {
+              const hotList = Object.values(live.hotSams!).sort((a, b) => (b.kills * 10 + b.intercepts) - (a.kills * 10 + a.intercepts));
+              const top = hotList[0];
+              if (!top) return null;
+              return (
+                <button
+                  onClick={() => {
+                    selectTarget(top.siteKey);
+                    setCamera(top.xKm, top.zKm, Math.max(ui.camera.zoom, 6));
+                  }}
+                  title={`Confirmed active enemy SAMs (${hotList.length} hot) — Click to focus ${top.siteLabel}`}
+                  className="px-1.5 py-0.5 rounded border font-bold cursor-pointer hover:brightness-125"
+                  style={{ backgroundColor: 'rgba(239,68,68,0.22)', borderColor: '#ef4444', color: '#fecaca' }}
+                >
+                  HOT {top.siteLabel} {top.kills > 0 ? `☠${top.kills}` : `⚡${top.intercepts}`}{hotList.length > 1 ? ` +${hotList.length - 1}` : ''}
+                </button>
+              );
+            })()}
 
             {live.nearestBandit && (
               <button

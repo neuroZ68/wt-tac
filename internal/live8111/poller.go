@@ -32,9 +32,19 @@ type Poller struct {
 	MapCacheDir string     // Optional directory where live /map.img maps are cached for Replay Studio
 	Matcher     MapMatcher // Optional exact NE bundle + mirror + team fingerprinter
 
-	mu           sync.RWMutex
-	latest       model.LiveState
-	capturedKeys map[string]bool
+	mu                sync.RWMutex
+	latest            model.LiveState
+	capturedKeys      map[string]bool
+	matchBoundsKey    string
+	lastEvtID         int
+	lastDmgID         int
+	hudBootstrapped   bool
+	lastMatchCraft    string
+	lastMatchTeamHint int
+	blips             friendlyBlipTracker
+	hotSams           map[string]model.LiveHotSam
+	liveDeaths        []model.LiveSamDeath
+	hudFeed           []model.LiveHudEvent
 }
 
 // NewPoller creates a Poller targeting baseURL (defaults to DefaultBaseURL when empty).
@@ -49,7 +59,21 @@ func NewPoller(baseURL string) *Poller {
 			Timeout: httpTimeout,
 		},
 		capturedKeys: map[string]bool{},
+		hotSams:      map[string]model.LiveHotSam{},
 	}
+}
+
+func (p *Poller) resetMatchTrackersLocked() {
+	p.matchBoundsKey = ""
+	p.lastEvtID = 0
+	p.lastDmgID = 0
+	p.hudBootstrapped = false
+	p.lastMatchCraft = ""
+	p.lastMatchTeamHint = 0
+	p.blips.reset()
+	p.hotSams = map[string]model.LiveHotSam{}
+	p.liveDeaths = nil
+	p.hudFeed = nil
 }
 
 // Snapshot returns the most recently polled LiveState safely across goroutines.
@@ -108,10 +132,11 @@ type wtMapObj struct {
 }
 
 // PollOnce queries /map_info.json and, when in a valid match, /map_obj.json,
-// /state, and /indicators. Errors are swallowed silently so offline polling
+// /state, /indicators, and /hudmsg. Errors are swallowed silently so offline polling
 // produces zero stderr noise.
 func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
-	nowMs := time.Now().UnixMilli()
+	now := time.Now()
+	nowMs := now.UnixMilli()
 	var mapInfo wtMapInfo
 	if err := p.getJSON(ctx, "/map_info.json", &mapInfo); err != nil {
 		st := model.LiveState{
@@ -119,7 +144,10 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 			InMatch:   false,
 			UpdatedAt: nowMs,
 		}
-		p.setLatest(st)
+		p.mu.Lock()
+		p.resetMatchTrackersLocked()
+		p.latest = st
+		p.mu.Unlock()
 		return st
 	}
 
@@ -129,7 +157,10 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		UpdatedAt: nowMs,
 	}
 	if !st.InMatch {
-		p.setLatest(st)
+		p.mu.Lock()
+		p.resetMatchTrackersLocked()
+		p.latest = st
+		p.mu.Unlock()
 		return st
 	}
 
@@ -137,6 +168,16 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 	maxX, maxZ := mapInfo.MapMax[0], mapInfo.MapMax[1]
 	spanX := maxX - minX
 	spanZ := maxZ - minZ
+	boundsKey := fmt.Sprintf("%.0f:%.0f:%.0f:%.0f", minX, maxX, minZ, maxZ)
+
+	p.mu.Lock()
+	if p.matchBoundsKey != "" && p.matchBoundsKey != boundsKey {
+		p.resetMatchTrackersLocked()
+	}
+	p.matchBoundsKey = boundsKey
+	reqEvtID := p.lastEvtID
+	reqDmgID := p.lastDmgID
+	p.mu.Unlock()
 
 	st.MapMinKm = round3(minX / 1000.0)
 	st.MapMaxKm = round3(maxX / 1000.0)
@@ -148,9 +189,11 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		rawObjs  []wtMapObj
 		stateMap map[string]any
 		indMap   map[string]any
+		hudResp  wtHudMsgResp
+		hudOK    bool
 	)
 
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		_ = p.getJSON(ctx, "/map_obj.json", &rawObjs)
@@ -162,6 +205,13 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 	go func() {
 		defer wg.Done()
 		_ = p.getJSON(ctx, "/indicators", &indMap)
+	}()
+	go func() {
+		defer wg.Done()
+		path := fmt.Sprintf("/hudmsg?lastEvt=%d&lastDmg=%d", reqEvtID, reqDmgID)
+		if err := p.getJSON(ctx, path, &hudResp); err == nil {
+			hudOK = true
+		}
 	}()
 	wg.Wait()
 
@@ -178,6 +228,7 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		st.FuelKg = round1(fuel)
 	}
 
+	craftNow := ""
 	if indMap != nil {
 		hdg := readFloat(indMap, "compass")
 		if hdg == 0 {
@@ -187,7 +238,26 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		if st.Mach == 0 {
 			st.Mach = round3(readFloat(indMap, "mach"))
 		}
+		craftNow = readString(indMap, "type")
 	}
+
+	p.mu.Lock()
+	if craftNow != "" {
+		p.lastMatchCraft = craftNow
+		if hint := InferTeamFromCraft(craftNow); hint != 0 {
+			p.lastMatchTeamHint = hint
+		}
+	}
+	st.PlayerCraft = p.lastMatchCraft
+	teamHint := p.lastMatchTeamHint
+	p.mu.Unlock()
+
+	var (
+		spiFound     bool
+		spiXKm       float64
+		spiZKm       float64
+		activeBundle *model.NEMapBundle
+	)
 
 	if len(rawObjs) > 0 && spanX > 0 && spanZ > 0 {
 		objs := make([]model.LiveObj, 0, len(rawObjs))
@@ -199,9 +269,11 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 				nx = (ro.Sx + ro.Ex) / 2.0
 				ny = (ro.Sy + ro.Ey) / 2.0
 			}
-			xKm := round3((minX + nx*spanX) / 1000.0)
+			exactXKm := (minX + nx*spanX) / 1000.0
 			// WT normalized Y runs 0 (top/North/+Z) to 1 (bottom/South/-Z).
-			zKm := round3((maxZ - ny*spanZ) / 1000.0)
+			exactZKm := (maxZ - ny*spanZ) / 1000.0
+			xKm := round3(exactXKm)
+			zKm := round3(exactZKm)
 
 			var hdg float64
 			if ro.Dx != 0 || ro.Dy != 0 {
@@ -210,6 +282,12 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 
 			side := ClassifyLiveSide(ro.Color, ro.Icon)
 			cat := ClassifyLiveCategory(ro.Type, ro.Icon)
+			if cat == "spi" {
+				side = "player"
+				spiFound = true
+				spiXKm = exactXKm
+				spiZKm = exactZKm
+			}
 
 			lo := model.LiveObj{
 				Type:       ro.Type,
@@ -234,13 +312,13 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 			}
 			objs = append(objs, lo)
 
-			if side == "player" {
+			if cat == "player" {
 				st.PlayerXKm = xKm
 				st.PlayerZKm = zKm
 				if st.HeadingDeg == 0 && hdg != 0 {
 					st.HeadingDeg = hdg
 				}
-			} else if side == "enemy" {
+			} else if cat != "spi" && side == "enemy" {
 				switch cat {
 				case "air_fighter", "air_attacker", "air_bomber", "air_heli":
 					enemyCounts["air"]++
@@ -292,16 +370,70 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		}
 		st.NearestBandit = bestBandit
 
-		// Exact NE Bundle + Mirror + Team Auto-Fingerprinting
+		// Exact NE Bundle + Mirror + Team Auto-Fingerprinting (with craft/hudmsg team disambiguation)
 		if p.Matcher != nil {
-			det := p.Matcher.MatchLive(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, objs)
+			var det DetectedMatch
+			if hm, ok := p.Matcher.(HintAwareMatcher); ok {
+				det = hm.MatchLiveWithHint(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, objs, teamHint)
+				activeBundle = hm.GetBundle(det.MapID, det.Mirror)
+			} else {
+				det = p.Matcher.MatchLive(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, objs)
+			}
 			st.DetectedID = det.MapID
 			st.DetectedMirror = det.Mirror
 			st.DetectedMyTeam = det.MyTeam
 			st.DetectedMapName = det.MapName
 			st.DetectedMode = det.Mode
 		}
+
+		// Live SPI crosshair exact meter-offset to nearest enemy SAM pad & sub-unit radar
+		if spiFound {
+			st.SPI = ComputeLiveSPI(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm)
+		}
 	}
+
+	// Update friendly aircraft blip-vanish tracker & ingest live /hudmsg SAM events
+	p.mu.Lock()
+	if len(st.Objects) > 0 {
+		p.blips.Update(st.Objects, now)
+	}
+	if hudOK {
+		reMatchNeeded := p.ingestHudMsgLocked(hudResp, activeBundle, &st, now)
+		if reMatchNeeded && p.Matcher != nil && len(st.Objects) > 0 {
+			if hm, ok := p.Matcher.(HintAwareMatcher); ok {
+				det := hm.MatchLiveWithHint(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, st.Objects, p.lastMatchTeamHint)
+				st.DetectedID = det.MapID
+				st.DetectedMirror = det.Mirror
+				st.DetectedMyTeam = det.MyTeam
+				st.DetectedMapName = det.MapName
+				st.DetectedMode = det.Mode
+				activeBundle = hm.GetBundle(det.MapID, det.Mirror)
+				if spiFound {
+					st.SPI = ComputeLiveSPI(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm)
+				}
+			}
+		}
+	}
+
+	// Snapshot immutable copies of HotSams, LiveDeaths, HudFeed onto LiveState
+	if len(p.hotSams) > 0 {
+		cp := make(map[string]model.LiveHotSam, len(p.hotSams))
+		for k, v := range p.hotSams {
+			cp[k] = v
+		}
+		st.HotSams = cp
+	}
+	if len(p.liveDeaths) > 0 {
+		cp := make([]model.LiveSamDeath, len(p.liveDeaths))
+		copy(cp, p.liveDeaths)
+		st.LiveDeaths = cp
+	}
+	if len(p.hudFeed) > 0 {
+		cp := make([]model.LiveHudEvent, len(p.hudFeed))
+		copy(cp, p.hudFeed)
+		st.HudFeed = cp
+	}
+	p.mu.Unlock()
 
 	st.MatchSignature = fmt.Sprintf("%s:%v:t%d:%.1f:%.1f", st.DetectedID, st.DetectedMirror, st.DetectedMyTeam, st.MapMinKm, st.MapSpanKm)
 	if p.MapCacheDir != "" {
@@ -314,6 +446,165 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 
 	p.setLatest(st)
 	return st
+}
+
+func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle, st *model.LiveState, now time.Time) bool {
+	// Detect new-match ID reset on same map dimensions
+	if len(resp.Damage) > 0 && p.lastDmgID > 0 && resp.Damage[len(resp.Damage)-1].ID < p.lastDmgID {
+		savedBounds := p.matchBoundsKey
+		savedCraft := p.lastMatchCraft
+		savedHint := p.lastMatchTeamHint
+		p.resetMatchTrackersLocked()
+		p.matchBoundsKey = savedBounds
+		p.lastMatchCraft = savedCraft
+		p.lastMatchTeamHint = savedHint
+	}
+
+	for _, ev := range resp.Events {
+		if ev.ID > p.lastEvtID {
+			p.lastEvtID = ev.ID
+		}
+	}
+
+	isBackfill := !p.hudBootstrapped
+	p.hudBootstrapped = true
+
+	if len(resp.Damage) == 0 {
+		return false
+	}
+
+	reMatchNeeded := false
+	enemyTeam := 0
+	if st.DetectedMyTeam == 1 {
+		enemyTeam = 2
+	} else if st.DetectedMyTeam == 2 {
+		enemyTeam = 1
+	}
+
+	for _, item := range resp.Damage {
+		if item.ID <= p.lastDmgID {
+			continue
+		}
+		p.lastDmgID = item.ID
+
+		parsed, ok := ParseHudDamageLine(item.Msg)
+		if !ok {
+			continue
+		}
+
+		ev := model.LiveHudEvent{
+			ID:      item.ID,
+			TimeSec: item.Time,
+			Kind:    parsed.Kind,
+			Actor:   parsed.Actor,
+			Target:  parsed.Target,
+			System:  parsed.Sam.Canonical,
+			Msg:     item.Msg,
+		}
+
+		switch parsed.Kind {
+		case "sam_kill_air":
+			isEnemySam := enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam
+			if isEnemySam {
+				death := model.LiveSamDeath{
+					ID:           item.ID,
+					TimeSec:      item.Time,
+					KillerSystem: parsed.Sam.Canonical,
+					Victim:       parsed.Victim,
+					Craft:        parsed.Craft,
+					Confidence:   "low",
+					Msg:          item.Msg,
+				}
+				if !isBackfill {
+					if vx, vz, isPl, gotPos := p.blips.consumeNearestVanished(bundle, enemyTeam, parsed.Sam, now); gotPos {
+						death.HasPos = true
+						death.XKm = round3(vx)
+						death.ZKm = round3(vz)
+						death.IsPlayer = isPl
+
+						// Self-correct team hint if player craft wasn't known yet:
+						// a vanished blue (friendly) aircraft killed by a known-faction SAM reveals enemyTeam!
+						if p.lastMatchTeamHint == 0 && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) {
+							p.lastMatchTeamHint = 3 - parsed.Sam.Team
+							enemyTeam = parsed.Sam.Team
+							reMatchNeeded = true
+						}
+
+						if site, secondDist, distKm, matched := findNearestMatchingSamSite(bundle, enemyTeam, parsed.Sam, vx, vz); matched && distKm <= parsed.Sam.MaxRangeKm+18 {
+							conf := "medium"
+							if distKm <= parsed.Sam.MaxRangeKm+5 && (!parsed.Sam.IsLong || secondDist-distKm >= 5) {
+								conf = "high"
+							}
+							death.SiteKey = site.Key
+							death.SiteLabel = site.Label
+							death.DistKm = round1(distKm)
+							death.Confidence = conf
+							ev.SiteKey = site.Key
+							ev.SiteLabel = site.Label
+
+							hot := p.hotSams[site.Key]
+							hot.SiteKey = site.Key
+							hot.SiteLabel = site.Label
+							hot.System = site.System
+							hot.XKm = site.XKm
+							hot.ZKm = site.ZKm
+							hot.Kills++
+							hot.LastTimeSec = item.Time
+							hot.LastVictim = parsed.Victim
+							hot.Confidence = conf
+							p.hotSams[site.Key] = hot
+						}
+					}
+				}
+				p.liveDeaths = append([]model.LiveSamDeath{death}, p.liveDeaths...)
+				if len(p.liveDeaths) > 30 {
+					p.liveDeaths = p.liveDeaths[:30]
+				}
+			}
+
+		case "sam_intercept":
+			// If the player currently has SPI placed on an enemy SAM site matching this system/cover,
+			// credit the live ordnance interception directly to that HOT SAM site!
+			if !isBackfill && st.SPI != nil && st.SPI.TargetKey != "" && bundle != nil && (enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam) {
+				for _, s := range bundle.SAMs {
+					if s.Key == st.SPI.TargetKey && samSiteMatchesSpec(s, parsed.Sam) {
+						ev.SiteKey = s.Key
+						ev.SiteLabel = s.Label
+						hot := p.hotSams[s.Key]
+						hot.SiteKey = s.Key
+						hot.SiteLabel = s.Label
+						hot.System = s.System
+						hot.XKm = s.XKm
+						hot.ZKm = s.ZKm
+						hot.Intercepts++
+						hot.LastTimeSec = item.Time
+						if hot.Confidence == "" {
+							hot.Confidence = "high"
+						}
+						p.hotSams[s.Key] = hot
+						break
+					}
+				}
+			}
+
+		case "sam_destroyed":
+			if !isBackfill && st.SPI != nil && st.SPI.TargetKey != "" && bundle != nil {
+				for _, s := range bundle.SAMs {
+					if s.Key == st.SPI.TargetKey && samSiteMatchesSpec(s, parsed.Sam) {
+						ev.SiteKey = s.Key
+						ev.SiteLabel = s.Label
+						break
+					}
+				}
+			}
+		}
+
+		p.hudFeed = append([]model.LiveHudEvent{ev}, p.hudFeed...)
+		if len(p.hudFeed) > 35 {
+			p.hudFeed = p.hudFeed[:35]
+		}
+	}
+	return reMatchNeeded
 }
 
 // FetchMapImage proxies http://127.0.0.1:8111/map.img to w.
@@ -468,6 +759,17 @@ func readFloat(m map[string]any, key string) float64 {
 	default:
 		return 0
 	}
+}
+
+func readString(m map[string]any, key string) string {
+	v, ok := m[key]
+	if !ok {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }

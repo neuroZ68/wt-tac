@@ -781,31 +781,105 @@ type LiveBanditBRA struct {
 	ZKm        float64 `json:"zKm"`
 }
 
+// LiveSPI describes the player's live in-game point_of_interest (SPI) crosshair
+// from port 8111 along with its exact meter offset to the nearest enemy SAM pad
+// or sub-unit radar (T=TRK, S=SRC, L=TEL, C=SHORAD).
+type LiveSPI struct {
+	XKm         float64 `json:"xKm"`
+	ZKm         float64 `json:"zKm"`
+	Grid        string  `json:"grid,omitempty"`
+	TargetKey   string  `json:"targetKey,omitempty"`
+	TargetLabel string  `json:"targetLabel,omitempty"`
+	TargetKind  string  `json:"targetKind,omitempty"` // sam | aew | base | ship
+	TargetXKm   float64 `json:"targetXKm,omitempty"`
+	TargetZKm   float64 `json:"targetZKm,omitempty"`
+	SubRole     string  `json:"subRole,omitempty"`    // T | S | L | C
+	SubLabel    string  `json:"subLabel,omitempty"`   // T (TRK) | S (SRC) | L (TEL) | C (SHORAD)
+	SubXKm      float64 `json:"subXKm,omitempty"`
+	SubZKm      float64 `json:"subZKm,omitempty"`
+	DistM       float64 `json:"distM"`
+	DxM         float64 `json:"dxM"`                  // SPI - Ref (+East)
+	DzM         float64 `json:"dzM"`                  // SPI - Ref (+North)
+	BearingDeg  float64 `json:"bearingDeg"`           // Compass bearing from Ref to SPI
+	BearingCard string  `json:"bearingCard,omitempty"`
+	Quality     string  `json:"quality"`              // dead_on | close | offset | free
+}
+
+// LiveHotSam aggregates confirmed live SAM activity from /hudmsg + friendly blip tracking.
+type LiveHotSam struct {
+	SiteKey     string  `json:"siteKey"`
+	SiteLabel   string  `json:"siteLabel"`
+	System      string  `json:"system"`
+	XKm         float64 `json:"xKm"`
+	ZKm         float64 `json:"zKm"`
+	Kills       int     `json:"kills"`
+	Intercepts  int     `json:"intercepts"`
+	LastTimeSec int     `json:"lastTimeSec"`
+	LastVictim  string  `json:"lastVictim,omitempty"`
+	Confidence  string  `json:"confidence"` // high | medium | low
+}
+
+// LiveSamDeath records an attributed live SAM air kill from /hudmsg + vanished friendly blip correlation.
+type LiveSamDeath struct {
+	ID           int     `json:"id"`
+	TimeSec      int     `json:"timeSec"`
+	KillerSystem string  `json:"killerSystem"`
+	Victim       string  `json:"victim"`
+	Craft        string  `json:"craft,omitempty"`
+	XKm          float64 `json:"xKm,omitempty"`
+	ZKm          float64 `json:"zKm,omitempty"`
+	HasPos       bool    `json:"hasPos"`
+	SiteKey      string  `json:"siteKey,omitempty"`
+	SiteLabel    string  `json:"siteLabel,omitempty"`
+	DistKm       float64 `json:"distKm,omitempty"`
+	Confidence   string  `json:"confidence"` // high | medium | low
+	IsPlayer     bool    `json:"isPlayer,omitempty"`
+	Msg          string  `json:"msg"`
+}
+
+// LiveHudEvent is a structured SAM battle-log event parsed from localhost:8111/hudmsg.
+type LiveHudEvent struct {
+	ID        int    `json:"id"`
+	TimeSec   int    `json:"timeSec"`
+	Kind      string `json:"kind"` // sam_kill_air | sam_destroyed | sam_intercept
+	Actor     string `json:"actor,omitempty"`
+	Target    string `json:"target,omitempty"`
+	System    string `json:"system,omitempty"`
+	SiteKey   string `json:"siteKey,omitempty"`
+	SiteLabel string `json:"siteLabel,omitempty"`
+	Msg       string `json:"msg"`
+}
+
 type LiveState struct {
-	Connected       bool           `json:"connected"`
-	InMatch         bool           `json:"inMatch"`
-	MapMinKm        float64        `json:"mapMinKm"`
-	MapMaxKm        float64        `json:"mapMaxKm"`
-	MapSpanKm       float64        `json:"mapSpanKm"`
-	DetectedID      string         `json:"detectedMapId,omitempty"`
-	DetectedMirror  bool           `json:"detectedMirror,omitempty"`
-	DetectedMyTeam  int            `json:"detectedMyTeam,omitempty"`
-	DetectedMapName string         `json:"detectedMapName,omitempty"`
-	DetectedMode    string         `json:"detectedMode,omitempty"` // nuclear_escalation | live_wt
-	MatchSignature  string         `json:"matchSignature,omitempty"`
-	EnemyCounts     map[string]int `json:"enemyCounts,omitempty"`
-	NearestBandit   *LiveBanditBRA `json:"nearestBandit,omitempty"`
-	PlayerXKm       float64        `json:"playerXKm"`
-	PlayerZKm       float64        `json:"playerZKm"`
-	AltM            float64        `json:"altM"`
-	IASKmh          float64        `json:"iasKmh"`
-	TASKmh          float64        `json:"tasKmh"`
-	Mach            float64        `json:"mach"`
-	HeadingDeg      float64        `json:"headingDeg"`
-	ClimbMs         float64        `json:"climbMs"`
-	FuelKg          float64        `json:"fuelKg"`
-	Objects         []LiveObj      `json:"objects"`
-	UpdatedAt       int64          `json:"updatedAt"`
+	Connected       bool                  `json:"connected"`
+	InMatch         bool                  `json:"inMatch"`
+	MapMinKm        float64               `json:"mapMinKm"`
+	MapMaxKm        float64               `json:"mapMaxKm"`
+	MapSpanKm       float64               `json:"mapSpanKm"`
+	DetectedID      string                `json:"detectedMapId,omitempty"`
+	DetectedMirror  bool                  `json:"detectedMirror,omitempty"`
+	DetectedMyTeam  int                   `json:"detectedMyTeam,omitempty"`
+	DetectedMapName string                `json:"detectedMapName,omitempty"`
+	DetectedMode    string                `json:"detectedMode,omitempty"` // nuclear_escalation | live_wt
+	MatchSignature  string                `json:"matchSignature,omitempty"`
+	PlayerCraft     string                `json:"playerCraft,omitempty"`
+	EnemyCounts     map[string]int        `json:"enemyCounts,omitempty"`
+	NearestBandit   *LiveBanditBRA        `json:"nearestBandit,omitempty"`
+	SPI             *LiveSPI              `json:"spi,omitempty"`
+	HotSams         map[string]LiveHotSam `json:"hotSams,omitempty"`
+	LiveDeaths      []LiveSamDeath        `json:"liveDeaths,omitempty"`
+	HudFeed         []LiveHudEvent        `json:"hudFeed,omitempty"`
+	PlayerXKm       float64               `json:"playerXKm"`
+	PlayerZKm       float64               `json:"playerZKm"`
+	AltM            float64               `json:"altM"`
+	IASKmh          float64               `json:"iasKmh"`
+	TASKmh          float64               `json:"tasKmh"`
+	Mach            float64               `json:"mach"`
+	HeadingDeg      float64               `json:"headingDeg"`
+	ClimbMs         float64               `json:"climbMs"`
+	FuelKg          float64               `json:"fuelKg"`
+	Objects         []LiveObj             `json:"objects"`
+	UpdatedAt       int64                 `json:"updatedAt"`
 }
 
 // Agentic Dynamic UI & Custom Layer Primitives (Controlled Live via MCP!)

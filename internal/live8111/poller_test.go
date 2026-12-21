@@ -162,6 +162,7 @@ func TestClassifyLiveUnitsAndSide(t *testing.T) {
 		{"ground_model", "IFV", "#fa0C00", "armor", "enemy"},
 		{"ground_model", "Wheeled", "#174DFF", "wheeled", "friendly"},
 		{"airfield", "none", "#fa0C00", "airfield", "enemy"},
+		{"point_of_interest", "point_of_interest", "#fa0C00", "spi", "enemy"},
 	}
 	for _, tc := range cases {
 		if got := ClassifyLiveCategory(tc.typ, tc.icon); got != tc.wantCat {
@@ -233,5 +234,243 @@ func TestNEBundleMatcherAllMapsAndFallback(t *testing.T) {
 	})
 	if got3.MapID != "live_wt" || got3.Mode != "live_wt" {
 		t.Fatalf("expected live_wt fallback, got %+v", got3)
+	}
+
+	// Test Kamchatka Std as REDFOR with craft hint (team=1): MUST resolve Std + T1, NOT Mirror + T2!
+	gotKamStdRed := matcher.MatchLiveWithHint(-65.536, 65.536, 131.072, []model.LiveObj{
+		{Category: "airfield", Side: "friendly", XKm: -50.1, ZKm: -34.9},
+		{Category: "airfield", Side: "enemy", XKm: 45.0, ZKm: 35.0},
+	}, 1)
+	if gotKamStdRed.MapID != "kamchatka" || gotKamStdRed.Mirror || gotKamStdRed.MyTeam != 1 {
+		t.Fatalf("expected kamchatka/std/T1 with REDFOR hint, got %+v", gotKamStdRed)
+	}
+
+	// Same Kamchatka layout with BLUFOR hint (team=2): MUST resolve Mirror + T2!
+	gotKamMirBlu := matcher.MatchLiveWithHint(-65.536, 65.536, 131.072, []model.LiveObj{
+		{Category: "airfield", Side: "friendly", XKm: -50.1, ZKm: -34.9},
+		{Category: "airfield", Side: "enemy", XKm: 45.0, ZKm: 35.0},
+	}, 2)
+	if gotKamMirBlu.MapID != "kamchatka" || !gotKamMirBlu.Mirror || gotKamMirBlu.MyTeam != 2 {
+		t.Fatalf("expected kamchatka/mirror/T2 with BLUFOR hint, got %+v", gotKamMirBlu)
+	}
+}
+
+func TestInferTeamFromCraft(t *testing.T) {
+	cases := []struct {
+		craft string
+		want  int
+	}{
+		{"su_30sm2", 1},
+		{"j_15t", 1},
+		{"j_10c", 1},
+		{"jf_17", 1},
+		{"f_16a_block_20_mlu", 1},
+		{"f_15ex", 2},
+		{"fa_18c_late", 2},
+		{"f_35a", 2},
+		{"ef_2000_block_10", 2},
+		{"jas39c", 2},
+		{"saab_j35d", 2},
+		{"mig_29g", 2},
+		{"unknown_proto", 0},
+	}
+	for _, tc := range cases {
+		if got := InferTeamFromCraft(tc.craft); got != tc.want {
+			t.Errorf("InferTeamFromCraft(%q) = %d, want %d", tc.craft, got, tc.want)
+		}
+	}
+}
+
+func TestParseHudDamageLine(t *testing.T) {
+	p1, ok := ParseHudDamageLine(`FSAF SAMP/T (TEL) shot down WingmanBravo (J-15T)`)
+	if !ok || p1.Kind != "sam_kill_air" || p1.Sam.Canonical != "SAMP/T" || p1.Sam.Team != 2 || p1.Victim != "WingmanBravo" || p1.Craft != "J-15T" {
+		t.Fatalf("unexpected SAMP/T parse: ok=%v %+v", ok, p1)
+	}
+
+	p2, ok := ParseHudDamageLine(`"S-300" launcher shot down PilotAlpha (F-15EX)`)
+	if !ok || p2.Kind != "sam_kill_air" || p2.Sam.Canonical != "S-300" || p2.Sam.Team != 1 || p2.Victim != "PilotAlpha" || p2.Craft != "F-15EX" {
+		t.Fatalf("unexpected S-300 parse: ok=%v %+v", ok, p2)
+	}
+
+	p3, ok := ParseHudDamageLine(`ItO 90M shot down weapons/cn_ld10/short`)
+	if !ok || p3.Kind != "sam_intercept" || p3.Sam.Canonical != "ItO 90M" || p3.Target != "LD-10" {
+		t.Fatalf("unexpected LD-10 intercept parse: ok=%v %+v", ok, p3)
+	}
+
+	p4, ok := ParseHudDamageLine(`2S6 shot down weapons/us_agm_154c1_jsow/short`)
+	if !ok || p4.Kind != "sam_intercept" || p4.Sam.Canonical != "2S6" || p4.Target != "AGM-154 JSOW" {
+		t.Fatalf("unexpected JSOW intercept parse: ok=%v %+v", ok, p4)
+	}
+
+	p5, ok := ParseHudDamageLine(`FSAF SAMP/T (TEL) shot down 920mm_9m723`)
+	if !ok || p5.Kind != "sam_intercept" || p5.Sam.Canonical != "SAMP/T" || p5.Target != "9M723 Iskander" {
+		t.Fatalf("unexpected Iskander intercept parse: ok=%v %+v", ok, p5)
+	}
+
+	p6, ok := ParseHudDamageLine(`StrikerZero (F-35A) destroyed "S-300" radar`)
+	if !ok || p6.Kind != "sam_destroyed" || p6.Sam.Canonical != "S-300" || p6.Actor != "StrikerZero (F-35A)" {
+		t.Fatalf("unexpected SAM destroyed parse: ok=%v %+v", ok, p6)
+	}
+
+	if _, ok := ParseHudDamageLine(`PilotAlpha (F-15EX) shot down WingmanBravo (Su-30SM2)`); ok {
+		t.Fatalf("air-to-air kill should not parse as SAM event")
+	}
+}
+
+func TestPollerLiveSPIAndHotSamAttribution(t *testing.T) {
+	span := 65536.0
+	spanKm := 131.072
+
+	kamStd := &model.NEMapBundle{
+		MapID:  "kamchatka",
+		Label:  "Kamchatka",
+		Mirror: false,
+		MinKm:  -65.536,
+		SpanKm: spanKm,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: -50.0, ZKm: -35.0},
+			{ID: "t2_main", Team: 2, XKm: 45.0, ZKm: 35.0},
+		},
+		SAMs: []model.SamSite{
+			{
+				Key:       "sam_sampt_01",
+				Label:     "SAMP/T #01",
+				System:    "FSAF SAMP/T",
+				Team:      2,
+				IsLong:    true,
+				XKm:       34.6,
+				ZKm:       -9.0,
+				CoverDesc: "2x ItO 90M",
+				RangeKm:   45,
+				Subs: []model.SubUnitOffset{
+					{DxM: 12, DzM: -8, Role: "T"},
+					{DxM: -40, DzM: 25, Role: "L"},
+					{DxM: 80, DzM: 40, Role: "C"},
+				},
+			},
+		},
+	}
+	kamMir := &model.NEMapBundle{
+		MapID:  "kamchatka",
+		Label:  "Kamchatka",
+		Mirror: true,
+		MinKm:  -65.536,
+		SpanKm: spanKm,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: 45.0, ZKm: 35.0},
+			{ID: "t2_main", Team: 2, XKm: -50.0, ZKm: -35.0},
+		},
+		SAMs: []model.SamSite{
+			{
+				Key:    "sam_s300_01",
+				Label:  "S-300 #01",
+				System: "S-300",
+				Team:   1,
+				IsLong: true,
+				XKm:    34.6,
+				ZKm:    -9.0,
+			},
+		},
+	}
+
+	toNorm := func(xKm, zKm float64) (float64, float64) {
+		return (xKm + 65.536) / spanKm, (65.536 - zKm) / spanKm
+	}
+
+	tick := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"valid":   true,
+				"map_min": []float64{-span, -span},
+				"map_max": []float64{span, span},
+			})
+		case "/indicators":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"valid":   true,
+				"type":    "j_15t",
+				"compass": 90.0,
+			})
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 7500.0, "M": 1.15})
+		case "/map_obj.json":
+			px, py := toNorm(-20.0, -10.0)
+			af1x, af1y := toNorm(-50.0, -35.0)
+			af2x, af2y := toNorm(45.0, 35.0)
+			// SPI placed 15 m East and 5 m North of SAMP/T #01 T (TRK) radar (34.612, -9.008) -> (34.627, -9.003)
+			spix, spiy := toNorm(34.627, -9.003)
+			objs := []map[string]any{
+				{"type": "aircraft", "color": "#faC81E", "icon": "Player", "x": px, "y": py, "dx": 1, "dy": 0},
+				{"type": "airfield", "color": "#174DFF", "icon": "none", "sx": af1x, "sy": af1y, "ex": af1x, "ey": af1y},
+				{"type": "airfield", "color": "#fa0C00", "icon": "none", "sx": af2x, "sy": af2y, "ex": af2x, "ey": af2y},
+				{"type": "point_of_interest", "color": "#fa0C00", "icon": "point_of_interest", "x": spix, "y": spiy},
+			}
+			// Friendly aircraft visible on tick 1 near SAMP/T #01 (20 km West -> 14.6, -9.0), vanishes on ticks 2 & 3!
+			if tick <= 1 {
+				wx, wy := toNorm(14.6, -9.0)
+				objs = append(objs, map[string]any{
+					"type": "aircraft", "color": "#174DFF", "icon": "Fighter", "x": wx, "y": wy, "dx": 1, "dy": 0,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(objs)
+		case "/hudmsg":
+			var dmg []map[string]any
+			if tick == 1 {
+				dmg = []map[string]any{
+					{"id": 10, "time": 120, "msg": `FlaRakRad shot down OldPilot (Su-30SM2)`},
+				}
+			} else if tick >= 3 {
+				dmg = []map[string]any{
+					{"id": 11, "time": 245, "msg": `FSAF SAMP/T (TEL) shot down WingmanBravo (J-15T)`},
+					{"id": 12, "time": 246, "msg": `ItO 90M shot down weapons/cn_ld10/short`},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": dmg})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{kamStd, kamMir})
+
+	tick = 1
+	st1 := p.PollOnce(context.Background())
+	if st1.DetectedID != "kamchatka" || st1.DetectedMirror || st1.DetectedMyTeam != 1 {
+		t.Fatalf("Tick 1 expected Kamchatka Std REDFOR (T1), got map=%q mirror=%v team=%d", st1.DetectedID, st1.DetectedMirror, st1.DetectedMyTeam)
+	}
+	if st1.PlayerCraft != "j_15t" {
+		t.Fatalf("PlayerCraft = %q, want j_15t", st1.PlayerCraft)
+	}
+	if st1.SPI == nil {
+		t.Fatalf("expected non-nil SPI")
+	}
+	if st1.SPI.TargetKey != "sam_sampt_01" || st1.SPI.SubRole != "T" || st1.SPI.Quality != "dead_on" {
+		t.Fatalf("unexpected SPI: %+v", st1.SPI)
+	}
+	if math.Abs(st1.SPI.DistM-15.8) > 1.5 {
+		t.Fatalf("SPI.DistM = %.1f m, want ~15.8 m", st1.SPI.DistM)
+	}
+
+	// Tick 2: friendly blip missing for 1st tick; Tick 3: missing for 2nd tick -> vanished + /hudmsg kill & intercept!
+	tick = 2
+	_ = p.PollOnce(context.Background())
+	tick = 3
+	st3 := p.PollOnce(context.Background())
+
+	hot, ok := st3.HotSams["sam_sampt_01"]
+	if !ok {
+		t.Fatalf("expected sam_sampt_01 in HotSams, got %+v", st3.HotSams)
+	}
+	if hot.Kills != 1 || hot.Intercepts != 1 || hot.LastVictim != "WingmanBravo" {
+		t.Fatalf("unexpected HotSam stats: %+v", hot)
+	}
+	if len(st3.LiveDeaths) == 0 || !st3.LiveDeaths[0].HasPos || st3.LiveDeaths[0].SiteKey != "sam_sampt_01" || st3.LiveDeaths[0].Confidence != "high" {
+		t.Fatalf("unexpected LiveDeaths[0]: %+v", st3.LiveDeaths)
+	}
+	if len(st3.HudFeed) < 2 || st3.HudFeed[0].Kind != "sam_intercept" || st3.HudFeed[1].Kind != "sam_kill_air" {
+		t.Fatalf("unexpected HudFeed: %+v", st3.HudFeed)
 	}
 }
