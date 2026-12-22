@@ -323,6 +323,7 @@ func (s *Store) DispatchMap(raw map[string]any) (model.UIState, error) {
 			}
 
 		case "setMap":
+			prevMapID := st.MapID
 			if v, ok := strField(payload, "mapId"); ok && v != "" {
 				st.MapID = v
 			}
@@ -334,6 +335,9 @@ func (s *Store) DispatchMap(raw map[string]any) (model.UIState, error) {
 			}
 			if rk, ok := boolField(payload, "resetKilled"); ok && rk {
 				st.KilledIDs = []string{}
+			}
+			if rc, _ := boolField(payload, "resetCamera"); rc || (prevMapID != "" && st.MapID != prevMapID) {
+				st.Camera = model.CameraState{CxKm: 0, CzKm: 0, Zoom: 1.05}
 			}
 			st.SelectedAfID = ""
 			st.SelectedTargetKey = ""

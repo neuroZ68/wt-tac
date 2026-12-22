@@ -41,6 +41,8 @@ type Poller struct {
 	hudBootstrapped   bool
 	lastMatchCraft    string
 	lastMatchTeamHint int
+	confirmedMatch    *DetectedMatch
+	liveWTStreak      int
 	blips             friendlyBlipTracker
 	enemyBlips        enemyGroundBlipTracker
 	hotSams           map[string]model.LiveHotSam
@@ -75,6 +77,8 @@ func (p *Poller) resetMatchTrackersLocked() {
 	p.hudBootstrapped = false
 	p.lastMatchCraft = ""
 	p.lastMatchTeamHint = 0
+	p.confirmedMatch = nil
+	p.liveWTStreak = 0
 	p.blips.reset()
 	p.enemyBlips.reset()
 	p.hotSams = map[string]model.LiveHotSam{}
@@ -190,7 +194,9 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 	st.MapMinKm = round3(minX / 1000.0)
 	st.MapMaxKm = round3(maxX / 1000.0)
 	st.MapSpanKm = round3(spanX / 1000.0)
-	st.DetectedID = detectMapID(minX, maxX, minZ, maxZ)
+	if p.Matcher == nil {
+		st.DetectedID = detectMapID(minX, maxX, minZ, maxZ)
+	}
 
 	var (
 		wg       sync.WaitGroup
@@ -378,25 +384,82 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		}
 		st.NearestBandit = bestBandit
 
-		// Exact NE Bundle + Mirror + Team Auto-Fingerprinting (with craft/hudmsg team disambiguation)
+		// Exact NE Bundle + Mirror + Team Auto-Fingerprinting (with craft/hudmsg team disambiguation & stability guard)
 		if p.Matcher != nil {
 			var det DetectedMatch
 			if hm, ok := p.Matcher.(HintAwareMatcher); ok {
 				det = hm.MatchLiveWithHint(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, objs, teamHint)
-				activeBundle = hm.GetBundle(det.MapID, det.Mirror)
 			} else {
 				det = p.Matcher.MatchLive(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, objs)
 			}
-			st.DetectedID = det.MapID
-			st.DetectedMirror = det.Mirror
-			st.DetectedMyTeam = det.MyTeam
-			st.DetectedMapName = det.MapName
-			st.DetectedMode = det.Mode
+
+			if det.Mode == "nuclear_escalation" {
+				cp := det
+				p.mu.Lock()
+				p.confirmedMatch = &cp
+				p.liveWTStreak = 0
+				p.mu.Unlock()
+				st.DetectedID = det.MapID
+				st.DetectedMirror = det.Mirror
+				st.DetectedMyTeam = det.MyTeam
+				st.DetectedMapName = det.MapName
+				st.DetectedMode = det.Mode
+			} else {
+				isNESpan := math.Abs(st.MapSpanKm-131.072) < 1.5 || math.Abs(st.MapSpanKm-262.144) < 1.5
+				p.mu.Lock()
+				prev := p.confirmedMatch
+				if prev != nil {
+					p.mu.Unlock()
+					st.DetectedID = prev.MapID
+					st.DetectedMirror = prev.Mirror
+					st.DetectedMyTeam = prev.MyTeam
+					st.DetectedMapName = prev.MapName
+					st.DetectedMode = prev.Mode
+				} else if isNESpan {
+					p.liveWTStreak++
+					emitFallback := p.liveWTStreak >= 3
+					p.mu.Unlock()
+					if emitFallback {
+						st.DetectedID = det.MapID
+						st.DetectedMirror = det.Mirror
+						st.DetectedMyTeam = det.MyTeam
+						st.DetectedMapName = det.MapName
+						st.DetectedMode = det.Mode
+					}
+				} else {
+					p.liveWTStreak = 0
+					p.mu.Unlock()
+					st.DetectedID = det.MapID
+					st.DetectedMirror = det.Mirror
+					st.DetectedMyTeam = det.MyTeam
+					st.DetectedMapName = det.MapName
+					st.DetectedMode = det.Mode
+				}
+			}
+			if hm, ok := p.Matcher.(HintAwareMatcher); ok && st.DetectedID != "" && st.DetectedID != "live_wt" {
+				activeBundle = hm.GetBundle(st.DetectedID, st.DetectedMirror)
+			}
 		}
 
 		// Live SPI crosshair exact meter-offset to nearest enemy SAM pad & sub-unit radar
 		if spiFound {
 			st.SPI = ComputeLiveSPI(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm)
+		}
+	} else if p.Matcher != nil {
+		// Empty /map_obj.json during loading tick or brief mid-match hiccup:
+		// reuse confirmed match if we already locked one; otherwise wait cleanly (never guess city/archipelago).
+		p.mu.RLock()
+		prev := p.confirmedMatch
+		p.mu.RUnlock()
+		if prev != nil {
+			st.DetectedID = prev.MapID
+			st.DetectedMirror = prev.Mirror
+			st.DetectedMyTeam = prev.MyTeam
+			st.DetectedMapName = prev.MapName
+			st.DetectedMode = prev.Mode
+			if hm, ok := p.Matcher.(HintAwareMatcher); ok && st.DetectedID != "live_wt" {
+				activeBundle = hm.GetBundle(st.DetectedID, st.DetectedMirror)
+			}
 		}
 	}
 
@@ -411,6 +474,11 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		if reMatchNeeded && p.Matcher != nil && len(st.Objects) > 0 {
 			if hm, ok := p.Matcher.(HintAwareMatcher); ok {
 				det := hm.MatchLiveWithHint(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, st.Objects, p.lastMatchTeamHint)
+				if det.Mode == "nuclear_escalation" {
+					cp := det
+					p.confirmedMatch = &cp
+					p.liveWTStreak = 0
+				}
 				st.DetectedID = det.MapID
 				st.DetectedMirror = det.Mirror
 				st.DetectedMyTeam = det.MyTeam
@@ -456,8 +524,10 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 	}
 	p.mu.Unlock()
 
-	st.MatchSignature = fmt.Sprintf("%s:%v:t%d:%.1f:%.1f", st.DetectedID, st.DetectedMirror, st.DetectedMyTeam, st.MapMinKm, st.MapSpanKm)
-	if p.MapCacheDir != "" {
+	if st.DetectedID != "" {
+		st.MatchSignature = fmt.Sprintf("%s:%v:t%d:%.1f:%.1f", st.DetectedID, st.DetectedMirror, st.DetectedMyTeam, st.MapMinKm, st.MapSpanKm)
+	}
+	if p.MapCacheDir != "" && st.DetectedID != "" {
 		captureKey := st.DetectedID
 		if captureKey == "live_wt" {
 			captureKey = ""

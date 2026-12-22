@@ -44,7 +44,7 @@ func InferTeamFromCraft(craft string) int {
 			return 1
 		}
 	}
-	for _, tok := range []string{"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan", "_sweden", "_israel", "_hungary", "_finland", "_poland", "mig_29g", "mig_29_9_12_g", "su_30mkm", "su_22um3k"} {
+	for _, tok := range []string{"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan", "_sweden", "_israel", "_hungary", "_finland", "_poland", "_belgium", "_netherlands", "_norway", "_canada", "_australia", "_spain", "_switzerland", "_south_africa", "mig_29g", "mig_29_9_12_g", "su_30mkm", "su_22um3k"} {
 		if strings.Contains(c, tok) {
 			return 2
 		}
@@ -125,6 +125,10 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 	var afAnchors []anchor
 	var secAnchors []anchor
 	for _, o := range objs {
+		// Skip uninitialized/dummy map_obj.json entries (e.g. raw=(0.5, 0.5) -> (0, 0) placeholders on Northern Islands).
+		if math.Abs(o.XKm) < 0.01 && math.Abs(o.ZKm) < 0.01 {
+			continue
+		}
 		switch o.Category {
 		case "airfield":
 			afAnchors = append(afAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side, cat: o.Category})

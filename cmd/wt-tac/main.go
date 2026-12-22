@@ -243,14 +243,20 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 	// Start Live 8111 Poller with automatic map/mirror/team switching
 	var lastAutoSig string
 	go live.Start(bgCtx, func(st model.LiveState) {
-		if st.InMatch && st.MatchSignature != "" && st.MatchSignature != lastAutoSig && st.DetectedID != "" {
-			lastAutoSig = st.MatchSignature
-			if store.Snapshot().Layers.LiveAutoSync {
+		if !st.InMatch {
+			lastAutoSig = ""
+		} else if st.MatchSignature != "" && st.DetectedID != "" {
+			uiSnap := store.Snapshot()
+			if !uiSnap.Layers.LiveAutoSync {
+				lastAutoSig = ""
+			} else if st.MatchSignature != lastAutoSig {
+				lastAutoSig = st.MatchSignature
 				payload := map[string]any{
 					"action":      "setMap",
 					"mapId":       st.DetectedID,
 					"mirror":      st.DetectedMirror,
 					"resetKilled": true,
+					"resetCamera": uiSnap.MapID != st.DetectedID,
 				}
 				if st.DetectedMyTeam == 1 || st.DetectedMyTeam == 2 {
 					payload["myTeam"] = st.DetectedMyTeam

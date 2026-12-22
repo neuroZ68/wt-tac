@@ -668,3 +668,133 @@ func TestPollerLiveSamLivenessLifecycle(t *testing.T) {
 		t.Fatalf("Tick 6 unexpected HudFeed[0]: %+v", st6.HudFeed)
 	}
 }
+
+func TestPollerNorthernIslandsLoadingHiccupAndHangarReset(t *testing.T) {
+	if got := InferTeamFromCraft("f_16am_block_15_mlu_belgium"); got != 2 {
+		t.Fatalf("InferTeamFromCraft(f_16am_block_15_mlu_belgium) = %d, want 2", got)
+	}
+
+	niStd := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: false, MinKm: -131.072, SpanKm: 262.144,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: 15.5, ZKm: -80.6},
+			{ID: "t2_main", Team: 2, XKm: 30.8, ZKm: 53.4},
+		},
+	}
+	niMir := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: true, MinKm: -131.072, SpanKm: 262.144,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: 30.8, ZKm: 53.4},
+			{ID: "t2_main", Team: 2, XKm: 15.5, ZKm: -80.6},
+		},
+	}
+	kamStd := &model.NEMapBundle{
+		MapID: "kamchatka", Label: "Kamchatka", Mirror: false, MinKm: -65.536, SpanKm: 131.072,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: -40.4, ZKm: -59.0},
+			{ID: "t2_main", Team: 2, XKm: 52.3, ZKm: 52.6},
+		},
+	}
+
+	toNorm := func(xKm, zKm, minKm, spanKm float64) (float64, float64) {
+		maxKm := minKm + spanKm
+		return (xKm - minKm) / spanKm, (maxKm - zKm) / spanKm
+	}
+
+	step := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			switch step {
+			case 4: // Hangar
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": false})
+			case 5: // New match on Kamchatka (131 km)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"valid": true, "map_min": []float64{-65536, -65536}, "map_max": []float64{65536, 65536},
+				})
+			default: // Northern Islands (262 km)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"valid": true, "map_min": []float64{-131072, -131072}, "map_max": []float64{131072, 131072},
+				})
+			}
+		case "/indicators":
+			if step == 5 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "su_30sm2"})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "f_16am_block_15_mlu_belgium"})
+			}
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true})
+		case "/map_obj.json":
+			switch step {
+			case 1: // Loading tick: empty map_obj.json MUST NOT guess archipelago/city!
+				_ = json.NewEncoder(w).Encode([]any{})
+			case 2: // Northern Islands Mirror airfields + 4 dummy (0.5, 0.5) placeholders
+				f1x, f1y := toNorm(15.2, -80.5, -131.072, 262.144)
+				e1x, e1y := toNorm(30.7, 53.0, -131.072, 262.144)
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"type": "airfield", "color": "#174DFF", "icon": "none", "sx": f1x, "sy": f1y, "ex": f1x, "ey": f1y},
+					{"type": "airfield", "color": "#fa0C00", "icon": "none", "sx": e1x, "sy": e1y, "ex": e1x, "ey": e1y},
+					{"type": "airfield", "color": "#174DFF", "icon": "none", "x": 0.5, "y": 0.5},
+					{"type": "airfield", "color": "#fa0C00", "icon": "none", "x": 0.5, "y": 0.5},
+				})
+			case 3: // Mid-match 1-tick hiccup: MUST preserve confirmed northern_islands/mirror/T2!
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"type": "aircraft", "color": "#faC81E", "icon": "Player", "x": 0.4, "y": 0.6},
+				})
+			case 5: // Fresh Kamchatka Std REDFOR match after hangar reset
+				f1x, f1y := toNorm(-40.4, -59.0, -65.536, 131.072)
+				e1x, e1y := toNorm(52.3, 52.6, -65.536, 131.072)
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"type": "airfield", "color": "#174DFF", "icon": "none", "sx": f1x, "sy": f1y, "ex": f1x, "ey": f1y},
+					{"type": "airfield", "color": "#fa0C00", "icon": "none", "sx": e1x, "sy": e1y, "ex": e1x, "ey": e1y},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode([]any{})
+			}
+		case "/hudmsg":
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{niStd, niMir, kamStd})
+
+	// Step 1: empty loading tick MUST stay empty (no false guess to archipelago/city)
+	step = 1
+	st1 := p.PollOnce(context.Background())
+	if st1.DetectedID != "" || st1.MatchSignature != "" {
+		t.Fatalf("Step 1 loading tick guessed map=%q sig=%q, want empty", st1.DetectedID, st1.MatchSignature)
+	}
+
+	// Step 2: real NI Mirror airfields lock northern_islands / mirror=true / T2
+	step = 2
+	st2 := p.PollOnce(context.Background())
+	if st2.DetectedID != "northern_islands" || !st2.DetectedMirror || st2.DetectedMyTeam != 2 {
+		t.Fatalf("Step 2 expected northern_islands/mirror/T2, got %+v", st2)
+	}
+
+	// Step 3: mid-match hiccup preserves confirmed NI Mirror match (never flips to live_wt!)
+	step = 3
+	st3 := p.PollOnce(context.Background())
+	if st3.DetectedID != "northern_islands" || !st3.DetectedMirror || st3.DetectedMyTeam != 2 {
+		t.Fatalf("Step 3 hiccup dropped confirmed match, got %+v", st3)
+	}
+
+	// Step 4: hangar clears state cleanly
+	step = 4
+	st4 := p.PollOnce(context.Background())
+	if st4.InMatch {
+		t.Fatalf("Step 4 hangar expected InMatch=false, got %+v", st4)
+	}
+
+	// Step 5: new match detects Kamchatka Std REDFOR cleanly
+	step = 5
+	st5 := p.PollOnce(context.Background())
+	if st5.DetectedID != "kamchatka" || st5.DetectedMirror || st5.DetectedMyTeam != 1 {
+		t.Fatalf("Step 5 expected kamchatka/std/T1, got %+v", st5)
+	}
+}

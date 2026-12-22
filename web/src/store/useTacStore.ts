@@ -292,10 +292,15 @@ export const useTacStore = create<TacStore>((set, get) => ({
         .then((data) => {
           if (data) {
             const next = normalizeUIState(data);
-            applyThemeClass(next.theme);
-            set({ ui: next });
-            if (next.replayControl.replayId) {
-              void get().loadReplay(next.replayControl.replayId);
+            if ((next.version ?? 0) >= (get().ui.version ?? 0)) {
+              applyThemeClass(next.theme);
+              set({ ui: next });
+              if (next.mapId && next.mapId !== 'live_wt') {
+                void get().fetchMapBundle(next.mapId, next.mirror);
+              }
+              if (next.replayControl.replayId) {
+                void get().loadReplay(next.replayControl.replayId);
+              }
             }
           }
         }),
@@ -373,7 +378,12 @@ export const useTacStore = create<TacStore>((set, get) => ({
               };
             });
 
-            if (next.mapId !== prev.mapId || next.mirror !== prev.mirror) {
+            if (
+              next.mapId !== 'live_wt' &&
+              (next.mapId !== prev.mapId ||
+                next.mirror !== prev.mirror ||
+                !get().mapBundles[bundleCacheKey(next.mapId, next.mirror)])
+            ) {
               void get().fetchMapBundle(next.mapId, next.mirror);
             }
             if (
@@ -730,6 +740,12 @@ export const useTacStore = create<TacStore>((set, get) => ({
       },
     }));
     void get().dispatch('toggleLayer', { key, value: nextVal, layers: { [key]: nextVal } });
+    if (key === 'liveAutoSync' && nextVal === true) {
+      const lv = get().live;
+      if (lv.inMatch && lv.detectedMapId) {
+        get().setMap(lv.detectedMapId, Boolean(lv.detectedMirror), lv.detectedMyTeam || get().ui.myTeam);
+      }
+    }
     if (key === 'los' || key === 'losAltM') {
       if (get().ui.layers.los) {
         void get().fetchLOS();
