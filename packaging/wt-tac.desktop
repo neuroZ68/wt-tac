@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=WT-TAC
+GenericName=War Thunder Tactical Map & Replay Studio
+Comment=War Thunder AWACS Tactical Map, 3D Tacview Replay Studio & MCP Server
+Exec=/usr/bin/wt-tac serve
+Icon=wt-tac
+Terminal=true
+Categories=Game;Utility;
+Keywords=WarThunder;AWACS;Tacview;Replay;MCP;

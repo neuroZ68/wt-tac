@@ -102,6 +102,7 @@ func resolveAssetsDir(explicit string) string {
 		candidates = append(candidates,
 			filepath.Join(dir, "assets", "nt-map"),
 			filepath.Join(dir, "..", "assets", "nt-map"),
+			filepath.Join(dir, "..", "share", "wt-tac", "assets", "nt-map"),
 		)
 	}
 	if wd, err := os.Getwd(); err == nil {
@@ -110,7 +111,14 @@ func resolveAssetsDir(explicit string) string {
 			filepath.Join(wd, "..", "assets", "nt-map"),
 		)
 	}
-	candidates = append(candidates, defaultAssetsFallback)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "share", "wt-tac", "assets", "nt-map"))
+	}
+	candidates = append(candidates,
+		"/usr/local/share/wt-tac/assets/nt-map",
+		"/usr/share/wt-tac/assets/nt-map",
+		defaultAssetsFallback,
+	)
 
 	for _, c := range candidates {
 		if c == "" {

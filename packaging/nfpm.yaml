@@ -1,0 +1,39 @@
+name: wt-tac
+arch: amd64
+platform: linux
+version: 1.1.0
+release: 1
+section: games
+priority: optional
+maintainer: "WT-TAC Contributors <noreply@github.com>"
+description: |
+  War Thunder AWACS Tactical Map, 3D Tacview Replay Studio & Full-Power MCP Server.
+  Includes 4K Nuclear Escalation maps, terrain-masked radar LOS, live read-only
+  127.0.0.1:8111 telemetry, Precision SEAD POI Guidance Mode, and 26 MCP tools.
+homepage: "https://github.com/neuroZ68/wt-tac"
+license: MIT
+
+contents:
+  - src: ./dist/wt-tac-linux-amd64
+    dst: /usr/bin/wt-tac
+    file_info:
+      mode: 0755
+
+  - src: ./packaging/wt-tac.desktop
+    dst: /usr/share/applications/wt-tac.desktop
+    file_info:
+      mode: 0644
+
+  - src: ./packaging/wt-tac.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/wt-tac.svg
+    file_info:
+      mode: 0644
+
+  - src: ./README.md
+    dst: /usr/share/doc/wt-tac/README.md
+    file_info:
+      mode: 0644
+
+  - src: ./assets/nt-map
+    dst: /usr/share/wt-tac/assets/nt-map
+    type: tree

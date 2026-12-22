@@ -89,14 +89,35 @@ When War Thunder is running, WT-TAC polls the game's official read-only localhos
 No Go or Node.js required on `x86_64` — download the pre-packaged archive from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** *(or click **Code → Download ZIP**)*, extract the folder, and run your OS launcher:
 
 - **Windows:** `wt-tac-v1.1.0-windows-amd64.zip` → extract → double-click **`setup-windows.bat`**
-- **Linux / Steam Deck:** `wt-tac-v1.1.0-linux-amd64.tar.gz` → extract → run **`bash setup-linux.sh`**
+- **Debian / Ubuntu / Mint / Pop!_OS (`.deb`):** `wt-tac_1.1.0_amd64.deb` → `sudo apt install ./wt-tac_1.1.0_amd64.deb` → `wt-tac serve`
+- **Fedora / RHEL / openSUSE / Bazzite (`.rpm`):** `wt-tac-1.1.0-1.x86_64.rpm` → `sudo dnf install ./wt-tac-1.1.0-1.x86_64.rpm` → `wt-tac serve`
+- **Arch Linux / SteamOS / Manjaro (`.pkg.tar.zst`):** `wt-tac-1.1.0-1-x86_64.pkg.tar.zst` → `sudo pacman -U ./wt-tac-1.1.0-1-x86_64.pkg.tar.zst` → `wt-tac serve`
+- **Portable Linux / Steam Deck (No Root):** `wt-tac-v1.1.0-linux-amd64.tar.gz` → extract → `bash setup-linux.sh`
 
 ### Windows (One-Click)
 1. Extract `wt-tac-v1.1.0-windows-amd64.zip` *(or `wt-tac-main.zip`)*.
 2. **Double-click `setup-windows.bat`** in the extracted folder.
    - Automatically verifies `dist\wt-tac.exe`, creates a **`WT-TAC`** Desktop shortcut, scans your War Thunder `Replays` folders, starts the local HTTP/WS/MCP server on port `8787`, and opens `http://127.0.0.1:8787` in your browser.
 
-### Linux / Steam Deck (One-Click / One-Command)
+### Linux / Steam Deck
+
+#### Native System Package (Recommended — installs `/usr/bin/wt-tac`, icon, desktop entry & 4K maps)
+```bash
+# Debian / Ubuntu / Linux Mint / Pop!_OS
+sudo apt install ./wt-tac_1.1.0_amd64.deb
+wt-tac serve
+
+# Fedora / RHEL / openSUSE / Bazzite
+sudo dnf install ./wt-tac-1.1.0-1.x86_64.rpm
+wt-tac serve
+
+# Arch Linux / SteamOS / Manjaro
+sudo pacman -U ./wt-tac-1.1.0-1-x86_64.pkg.tar.zst
+wt-tac serve
+```
+All native packages install assets to `/usr/share/wt-tac/assets/nt-map` (auto-discovered by `wt-tac`) and add **WT-TAC** to your app menu.
+
+#### Portable Tarball (No Root Required)
 1. Extract `wt-tac-v1.1.0-linux-amd64.tar.gz` *(or `wt-tac-main.zip`)*.
 2. Run **`bash setup-linux.sh`** inside the extracted folder *(or double-click `setup-linux.sh` → Run in Terminal)*:
    ```bash
