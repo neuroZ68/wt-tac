@@ -113,27 +113,34 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 		Mode:    "live_wt",
 		MapName: fmt.Sprintf("Live WT Map (%.0f km)", spanKm),
 	}
-	if len(m.bundles) == 0 || spanKm <= 0 {
+	if len(m.bundles) == 0 {
 		return fallback
 	}
 
 	type anchor struct {
-		x, z float64
-		side string
-		cat  string
+		x, z   float64
+		nx, ny float64
+		side   string
+		cat    string
 	}
 	var afAnchors []anchor
 	var secAnchors []anchor
 	for _, o := range objs {
 		// Skip uninitialized/dummy map_obj.json entries (e.g. raw=(0.5, 0.5) -> (0, 0) placeholders on Northern Islands).
-		if math.Abs(o.XKm) < 0.01 && math.Abs(o.ZKm) < 0.01 {
-			continue
+		if spanKm > 0 {
+			if math.Abs(o.XKm) < 0.01 && math.Abs(o.ZKm) < 0.01 {
+				continue
+			}
+		} else {
+			if (o.X == 0 && o.Y == 0) || (math.Abs(o.X-0.5) < 0.001 && math.Abs(o.Y-0.5) < 0.001) {
+				continue
+			}
 		}
 		switch o.Category {
 		case "airfield":
-			afAnchors = append(afAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side, cat: o.Category})
+			afAnchors = append(afAnchors, anchor{x: o.XKm, z: o.ZKm, nx: o.X, ny: o.Y, side: o.Side, cat: o.Category})
 		case "aa", "radar", "ship_warship", "ship_carrier", "stronghold", "warehouse_fuel", "warehouse_ammo", "warehouse_tank":
-			secAnchors = append(secAnchors, anchor{x: o.XKm, z: o.ZKm, side: o.Side, cat: o.Category})
+			secAnchors = append(secAnchors, anchor{x: o.XKm, z: o.ZKm, nx: o.X, ny: o.Y, side: o.Side, cat: o.Category})
 		}
 	}
 	if len(afAnchors) == 0 && len(secAnchors) == 0 {
@@ -146,16 +153,26 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 	var best DetectedMatch
 
 	for _, b := range m.bundles {
-		if math.Abs(b.SpanKm-spanKm) > 1.5 {
+		if spanKm > 0 && math.Abs(b.SpanKm-spanKm) > 1.5 {
 			continue
+		}
+		project := func(a anchor) (float64, float64) {
+			if spanKm > 0 {
+				return a.x, a.z
+			}
+			// Normalized 0..1 fallback when /map_info.json returned {"valid": false}
+			bSpan := b.SpanKm
+			bMax := b.MinKm + bSpan
+			return b.MinKm + a.nx*bSpan, bMax - a.ny*bSpan
 		}
 		for _, myTeam := range []int{2, 1} {
 			posHits := 0
 			colorHits := 0
 			for _, a := range afAnchors {
+				ax, az := project(a)
 				matched := false
 				for _, af := range b.Airfields {
-					if math.Hypot(af.XKm-a.x, af.ZKm-a.z) <= 3.0 {
+					if math.Hypot(af.XKm-ax, af.ZKm-az) <= 3.0 {
 						matched = true
 						isAFriendly := af.Team == myTeam
 						isObjFriendly := a.side == "friendly" || a.side == "squad" || a.side == "player"
@@ -177,11 +194,12 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 				if i >= 60 {
 					break
 				}
+				sx, sz := project(sa)
 				isObjFriendly := sa.side == "friendly" || sa.side == "squad" || sa.side == "player"
 				hit := false
 				sideOK := false
 				for _, s := range b.SAMs {
-					if math.Hypot(s.XKm-sa.x, s.ZKm-sa.z) <= 3.0 {
+					if math.Hypot(s.XKm-sx, s.ZKm-sz) <= 3.0 {
 						hit = true
 						sideOK = (s.Team == myTeam && isObjFriendly) || (s.Team != myTeam && sa.side == "enemy")
 						break
@@ -189,7 +207,7 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 				}
 				if !hit {
 					for _, r := range b.AEWs {
-						if math.Hypot(r.XKm-sa.x, r.ZKm-sa.z) <= 3.0 {
+						if math.Hypot(r.XKm-sx, r.ZKm-sz) <= 3.0 {
 							hit = true
 							sideOK = (r.Team == myTeam && isObjFriendly) || (r.Team != myTeam && sa.side == "enemy")
 							break
@@ -198,7 +216,7 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 				}
 				if !hit {
 					for _, sh := range b.Ships {
-						if math.Hypot(sh.XKm-sa.x, sh.ZKm-sa.z) <= 4.0 {
+						if math.Hypot(sh.XKm-sx, sh.ZKm-sz) <= 4.0 {
 							hit = true
 							sideOK = (sh.Team == myTeam && isObjFriendly) || (sh.Team != myTeam && sa.side == "enemy")
 							break
@@ -207,7 +225,7 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 				}
 				if !hit {
 					for _, bs := range b.Bases {
-						if math.Hypot(bs.XKm-sa.x, bs.ZKm-sa.z) <= 3.0 {
+						if math.Hypot(bs.XKm-sx, bs.ZKm-sz) <= 3.0 {
 							hit = true
 							sideOK = (bs.Team == myTeam && isObjFriendly) || (bs.Team != myTeam && sa.side == "enemy")
 							break
@@ -261,6 +279,12 @@ func (m *NEBundleMatcher) MatchLiveWithHint(minKm, maxKm, spanKm float64, objs [
 		}
 	}
 
+	if spanKm <= 0 {
+		if bestPosHits >= 3 || (bestPosHits >= 2 && bestSecHits >= 3) {
+			return best
+		}
+		return fallback
+	}
 	if bestPosHits >= 2 || (bestPosHits >= 1 && bestSecHits >= 3) {
 		return best
 	}

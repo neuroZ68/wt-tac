@@ -798,3 +798,88 @@ func TestPollerNorthernIslandsLoadingHiccupAndHangarReset(t *testing.T) {
 		t.Fatalf("Step 5 expected kamchatka/std/T1, got %+v", st5)
 	}
 }
+
+func TestPollerBrokenMapInfoValidFalseRecovery(t *testing.T) {
+	niStd := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: false, MinKm: -131.072, SpanKm: 262.144,
+		Airfields: []model.AirfieldSite{
+			{ID: "t1_main", Team: 1, XKm: 15.556, ZKm: -80.597},
+			{ID: "t1_f1", Team: 1, XKm: -5.638, ZKm: -32.069},
+			{ID: "t2_main", Team: 2, XKm: 30.848, ZKm: 53.376},
+			{ID: "t2_f1", Team: 2, XKm: 36.419, ZKm: 26.030},
+		},
+	}
+	niMir := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: true, MinKm: -131.072, SpanKm: 262.144,
+		Airfields: []model.AirfieldSite{
+			{ID: "t2_main", Team: 2, XKm: 15.556, ZKm: -80.597},
+			{ID: "t2_f1", Team: 2, XKm: -5.638, ZKm: -32.069},
+			{ID: "t1_main", Team: 1, XKm: 30.848, ZKm: 53.376},
+			{ID: "t1_f1", Team: 1, XKm: 36.419, ZKm: 26.030},
+		},
+	}
+
+	inBrokenMatch := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			// Real WT 2.63+ bug: returns {"valid": false} mid-match with no bounds!
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": false})
+		case "/indicators":
+			if inBrokenMatch {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "f_35a"})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": false})
+			}
+		case "/state":
+			if inBrokenMatch {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 32.0})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": false})
+			}
+		case "/map_obj.json":
+			if inBrokenMatch {
+				// Real normalized 0..1 airfields captured from Northern Islands Mirror + dummy (0.5, 0.5) placeholders
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"type": "airfield", "color": "#174DFF", "icon": "none", "sx": 0.474589, "sy": 0.624161, "ex": 0.480808, "ey": 0.619676},
+					{"type": "airfield", "color": "#174DFF", "icon": "none", "sx": 0.555917, "sy": 0.814456, "ex": 0.559661, "ey": 0.799664},
+					{"type": "airfield", "color": "#fa0C00", "icon": "none", "sx": 0.619116, "sy": 0.290455, "ex": 0.615419, "ey": 0.305063},
+					{"type": "airfield", "color": "#fa0C00", "icon": "none", "sx": 0.641971, "sy": 0.397650, "ex": 0.637661, "ey": 0.403992},
+					{"type": "airfield", "color": "#174DFF", "icon": "none", "x": 0.5, "y": 0.5},
+					{"type": "airfield", "color": "#fa0C00", "icon": "none", "x": 0.5, "y": 0.5},
+				})
+			} else {
+				_ = json.NewEncoder(w).Encode([]any{})
+			}
+		case "/hudmsg":
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{niStd, niMir})
+
+	st := p.PollOnce(context.Background())
+	if !st.InMatch {
+		t.Fatalf("expected InMatch=true even with map_info.valid=false, got %+v", st)
+	}
+	if st.DetectedID != "northern_islands" || !st.DetectedMirror || st.DetectedMyTeam != 2 || st.DetectedMode != "nuclear_escalation" {
+		t.Fatalf("expected northern_islands/mirror/T2, got map=%q mir=%v team=%d mode=%q", st.DetectedID, st.DetectedMirror, st.DetectedMyTeam, st.DetectedMode)
+	}
+	if math.Abs(st.MapMinKm-(-131.072)) > 0.01 || math.Abs(st.MapSpanKm-262.144) > 0.01 {
+		t.Fatalf("expected recovered NI bounds (-131.072, span 262.144), got min=%.3f span=%.3f", st.MapMinKm, st.MapSpanKm)
+	}
+	if len(st.Objects) < 2 || math.Abs(st.Objects[1].XKm-15.15) > 0.5 || math.Abs(st.Objects[1].ZKm-(-80.50)) > 0.5 {
+		t.Fatalf("unexpected projected airfield coords: %+v", st.Objects[1])
+	}
+
+	// Real hangar: valid=false AND empty map_obj.json -> InMatch=false
+	inBrokenMatch = false
+	stHangar := p.PollOnce(context.Background())
+	if stHangar.InMatch {
+		t.Fatalf("expected InMatch=false in hangar, got %+v", stHangar)
+	}
+}

@@ -43,6 +43,11 @@ type Poller struct {
 	lastMatchTeamHint int
 	confirmedMatch    *DetectedMatch
 	liveWTStreak      int
+	lastValidMinX     float64
+	lastValidMaxX     float64
+	lastValidMinZ     float64
+	lastValidMaxZ     float64
+	lastValidSpanX    float64
 	blips             friendlyBlipTracker
 	enemyBlips        enemyGroundBlipTracker
 	hotSams           map[string]model.LiveHotSam
@@ -79,6 +84,11 @@ func (p *Poller) resetMatchTrackersLocked() {
 	p.lastMatchTeamHint = 0
 	p.confirmedMatch = nil
 	p.liveWTStreak = 0
+	p.lastValidMinX = 0
+	p.lastValidMaxX = 0
+	p.lastValidMinZ = 0
+	p.lastValidMaxZ = 0
+	p.lastValidSpanX = 0
 	p.blips.reset()
 	p.enemyBlips.reset()
 	p.hotSams = map[string]model.LiveHotSam{}
@@ -163,40 +173,17 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		return st
 	}
 
+	hasValidMapInfo := mapInfo.Valid && len(mapInfo.MapMin) >= 2 && len(mapInfo.MapMax) >= 2
 	st := model.LiveState{
 		Connected: true,
-		InMatch:   mapInfo.Valid && len(mapInfo.MapMin) >= 2 && len(mapInfo.MapMax) >= 2,
+		InMatch:   hasValidMapInfo,
 		UpdatedAt: nowMs,
 	}
-	if !st.InMatch {
-		p.mu.Lock()
-		p.resetMatchTrackersLocked()
-		p.latest = st
-		p.mu.Unlock()
-		return st
-	}
 
-	minX, minZ := mapInfo.MapMin[0], mapInfo.MapMin[1]
-	maxX, maxZ := mapInfo.MapMax[0], mapInfo.MapMax[1]
-	spanX := maxX - minX
-	spanZ := maxZ - minZ
-	boundsKey := fmt.Sprintf("%.0f:%.0f:%.0f:%.0f", minX, maxX, minZ, maxZ)
-
-	p.mu.Lock()
-	if p.matchBoundsKey != "" && p.matchBoundsKey != boundsKey {
-		p.resetMatchTrackersLocked()
-	}
-	p.matchBoundsKey = boundsKey
+	p.mu.RLock()
 	reqEvtID := p.lastEvtID
 	reqDmgID := p.lastDmgID
-	p.mu.Unlock()
-
-	st.MapMinKm = round3(minX / 1000.0)
-	st.MapMaxKm = round3(maxX / 1000.0)
-	st.MapSpanKm = round3(spanX / 1000.0)
-	if p.Matcher == nil {
-		st.DetectedID = detectMapID(minX, maxX, minZ, maxZ)
-	}
+	p.mu.RUnlock()
 
 	var (
 		wg       sync.WaitGroup
@@ -207,27 +194,146 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		hudOK    bool
 	)
 
-	wg.Add(4)
-	go func() {
-		defer wg.Done()
-		_ = p.getJSON(ctx, "/map_obj.json", &rawObjs)
-	}()
-	go func() {
-		defer wg.Done()
-		_ = p.getJSON(ctx, "/state", &stateMap)
-	}()
-	go func() {
-		defer wg.Done()
-		_ = p.getJSON(ctx, "/indicators", &indMap)
-	}()
-	go func() {
-		defer wg.Done()
-		path := fmt.Sprintf("/hudmsg?lastEvt=%d&lastDmg=%d", reqEvtID, reqDmgID)
-		if err := p.getJSON(ctx, path, &hudResp); err == nil {
-			hudOK = true
+	// In War Thunder 2.63+, /map_info.json can return {"valid": false} mid-match while
+	// /map_obj.json, /state, and /indicators are still actively streaming live telemetry.
+	// Always query the 4 endpoints when mapInfo is valid OR when a Matcher is configured.
+	if hasValidMapInfo || p.Matcher != nil {
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			_ = p.getJSON(ctx, "/map_obj.json", &rawObjs)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = p.getJSON(ctx, "/state", &stateMap)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = p.getJSON(ctx, "/indicators", &indMap)
+		}()
+		go func() {
+			defer wg.Done()
+			path := fmt.Sprintf("/hudmsg?lastEvt=%d&lastDmg=%d", reqEvtID, reqDmgID)
+			if err := p.getJSON(ctx, path, &hudResp); err == nil {
+				hudOK = true
+			}
+		}()
+		wg.Wait()
+	}
+
+	craftNow := ""
+	if indMap != nil {
+		craftNow = readString(indMap, "type")
+	}
+
+	var minX, minZ, maxX, maxZ, spanX, spanZ float64
+	if hasValidMapInfo {
+		minX, minZ = mapInfo.MapMin[0], mapInfo.MapMin[1]
+		maxX, maxZ = mapInfo.MapMax[0], mapInfo.MapMax[1]
+		spanX = maxX - minX
+		spanZ = maxZ - minZ
+		p.mu.Lock()
+		p.lastValidMinX = minX
+		p.lastValidMaxX = maxX
+		p.lastValidMinZ = minZ
+		p.lastValidMaxZ = maxZ
+		p.lastValidSpanX = spanX
+		p.mu.Unlock()
+	} else if p.Matcher != nil && len(rawObjs) > 0 {
+		// Recover exact bounds from normalized (0..1) NE bundle matching!
+		normObjs := make([]model.LiveObj, 0, len(rawObjs))
+		for _, ro := range rawObjs {
+			nx, ny := ro.X, ro.Y
+			hasSeg := ro.Sx != 0 || ro.Ex != 0 || ro.Sy != 0 || ro.Ey != 0
+			if nx == 0 && ny == 0 && hasSeg {
+				nx = (ro.Sx + ro.Ex) / 2.0
+				ny = (ro.Sy + ro.Ey) / 2.0
+			}
+			side := ClassifyLiveSide(ro.Color, ro.Icon)
+			cat := ClassifyLiveCategory(ro.Type, ro.Icon)
+			normObjs = append(normObjs, model.LiveObj{
+				Type:     ro.Type,
+				Color:    ro.Color,
+				Icon:     ro.Icon,
+				Category: cat,
+				Side:     side,
+				X:        nx,
+				Y:        ny,
+			})
 		}
-	}()
-	wg.Wait()
+
+		p.mu.RLock()
+		hint := p.lastMatchTeamHint
+		prevMatch := p.confirmedMatch
+		cachedSpan := p.lastValidSpanX
+		cachedMinX, cachedMaxX, cachedMinZ, cachedMaxZ := p.lastValidMinX, p.lastValidMaxX, p.lastValidMinZ, p.lastValidMaxZ
+		p.mu.RUnlock()
+		if craftNow != "" {
+			if h := InferTeamFromCraft(craftNow); h != 0 {
+				hint = h
+			}
+		}
+
+		var recoveredBundle *model.NEMapBundle
+		if hm, ok := p.Matcher.(HintAwareMatcher); ok {
+			det := hm.MatchLiveWithHint(0, 0, 0, normObjs, hint)
+			if det.Mode == "nuclear_escalation" {
+				recoveredBundle = hm.GetBundle(det.MapID, det.Mirror)
+				cp := det
+				p.mu.Lock()
+				p.confirmedMatch = &cp
+				p.liveWTStreak = 0
+				p.mu.Unlock()
+			} else if prevMatch != nil {
+				recoveredBundle = hm.GetBundle(prevMatch.MapID, prevMatch.Mirror)
+			}
+		}
+
+		if recoveredBundle != nil {
+			minX = recoveredBundle.MinKm * 1000.0
+			minZ = recoveredBundle.MinKm * 1000.0
+			maxX = (recoveredBundle.MinKm + recoveredBundle.SpanKm) * 1000.0
+			maxZ = (recoveredBundle.MinKm + recoveredBundle.SpanKm) * 1000.0
+			spanX = maxX - minX
+			spanZ = maxZ - minZ
+			st.InMatch = true
+		} else if cachedSpan > 0 && len(rawObjs) >= 4 {
+			minX, maxX, minZ, maxZ = cachedMinX, cachedMaxX, cachedMinZ, cachedMaxZ
+			spanX = maxX - minX
+			spanZ = maxZ - minZ
+			st.InMatch = true
+		} else if len(rawObjs) >= 4 && indMap != nil && readBool(indMap, "valid") {
+			// Active non-NE match where map_info.json failed to report bounds
+			minX, maxX, minZ, maxZ = -65536.0, 65536.0, -65536.0, 65536.0
+			spanX = maxX - minX
+			spanZ = maxZ - minZ
+			st.InMatch = true
+		}
+	}
+
+	if !st.InMatch {
+		p.mu.Lock()
+		p.resetMatchTrackersLocked()
+		p.latest = st
+		p.mu.Unlock()
+		return st
+	}
+
+	boundsKey := fmt.Sprintf("%.0f:%.0f:%.0f:%.0f", minX, maxX, minZ, maxZ)
+
+	p.mu.Lock()
+	if p.matchBoundsKey != "" && p.matchBoundsKey != boundsKey {
+		p.resetMatchTrackersLocked()
+	}
+	p.matchBoundsKey = boundsKey
+	p.mu.Unlock()
+
+	st.MapMinKm = round3(minX / 1000.0)
+	st.MapMaxKm = round3(maxX / 1000.0)
+	st.MapSpanKm = round3(spanX / 1000.0)
+	if p.Matcher == nil {
+		st.DetectedID = detectMapID(minX, maxX, minZ, maxZ)
+	}
 
 	if stateMap != nil {
 		st.AltM = round1(readFloat(stateMap, "H, m"))
@@ -242,7 +348,6 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		st.FuelKg = round1(fuel)
 	}
 
-	craftNow := ""
 	if indMap != nil {
 		hdg := readFloat(indMap, "compass")
 		if hdg == 0 {
@@ -252,7 +357,6 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		if st.Mach == 0 {
 			st.Mach = round3(readFloat(indMap, "mach"))
 		}
-		craftNow = readString(indMap, "type")
 	}
 
 	p.mu.Lock()
@@ -965,6 +1069,15 @@ func readString(m map[string]any, key string) string {
 		return strings.TrimSpace(s)
 	}
 	return ""
+}
+
+func readBool(m map[string]any, key string) bool {
+	v, ok := m[key]
+	if !ok {
+		return false
+	}
+	b, ok := v.(bool)
+	return ok && b
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
