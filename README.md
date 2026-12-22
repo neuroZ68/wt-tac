@@ -5,7 +5,8 @@
 ### War Thunder AWACS Tactical Map, Ace Combat × Tacview 3D Replay Studio & Full-Power MCP Server
 
 [![Go 1.25+](https://img.shields.io/badge/Go-1.25%2B%20Zero%20CGO-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
-[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%2B%20Linux%20(Native%20%26%20Proton)-6366F1?style=flat-square)](#one-click-setup-after-downloading-zip)
+[![Release](https://img.shields.io/github/v/release/neuroZ68/wt-tac?style=flat-square&color=10B981&label=Release)](https://github.com/neuroZ68/wt-tac/releases/latest)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%2B%20Linux%20(Native%20%26%20Proton)-6366F1?style=flat-square)](#one-click-setup)
 [![React + Three.js](https://img.shields.io/badge/Frontend-React%20%2B%20Three.js-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![MCP Server](https://img.shields.io/badge/MCP-26%20Tools%20%7C%20HTTP%20%2B%20STDIO-10B981?style=flat-square)](https://modelcontextprotocol.io/)
 [![War Thunder 2.63+](https://img.shields.io/badge/War%20Thunder-2.63%2B%20WRPL%2FECS-F59E0B?style=flat-square)](#)
@@ -75,24 +76,28 @@ Automatically aggregates every decoded Nuclear Escalation and Air RB `.wrpl` mat
 
 ## Live `127.0.0.1:8111` AWACS Mode
 
-When War Thunder is running, WT-TAC polls the game's official read-only localhost telemetry API (`/state`, `/indicators`, `/map_info.json`, `/map_obj.json`, `/map.img`) every `250 ms`:
-- Automatically syncs the active map, Standard/Mirror orientation, and friendly/enemy side (with automatic `live_wt` fallback for Air RB maps).
-- Renders bespoke military unit symbols (enemy/friendly aircraft with live movement vectors, AA/SAM, warehouses, strongholds, ships, armor) and ownship range rings.
-- Live symbology colors, shapes, and vector lengths are also customizable on the fly via MCP `ui_configure`.
+When War Thunder is running, WT-TAC polls the game's official read-only localhost telemetry API (`/state`, `/indicators`, `/map_info.json`, `/map_obj.json`, `/map.img`, `/hudmsg`) every `250 ms`:
+- **Debounced Map / Mirror / Team Auto-Sync:** Automatically locks onto the active map, Standard/Mirror orientation, and REDFOR/BLUFOR side (via airfields + `/indicators` aircraft type, with loading-screen stability and automatic `live_wt` fallback for Air RB maps).
+- **Live Enemy SAM Liveness Tracker (`/hudmsg` + blip-vanish attribution):** Tracks `HOT`, `LIVE`, `DMG`, and `DEAD` status per enemy SAM site with component attrition (`RDR`/`TEL`/`COV`) and a toggleable floating SAM Liveness Board.
+- **Precision POI Guidance Mode (Right-Click SAM → `Guide Accurate POI`):** Reads your live `8111` `point_of_interest` crosshair, queues both radars first (`RDR 1` → `RDR 2` → `TELs` → `COVs`), progressively auto-zooms up to `320×`, draws true-scale weapon splash rings (`JSOW`, `Cluster`, `SDB`, `JDAM`, `Kh-38/59`, `FAB-1500/3000`, `ARM`) + directional nudge vectors, and flashes **`KILL SOLUTION`** with an optional lock tone.
+- **Customizable Symbology:** Renders bespoke military unit symbols (enemy/friendly aircraft with live movement vectors, AA/SAM, warehouses, strongholds, ships, armor) and ownship range rings — colors, shapes, and vector lengths are also customizable live via MCP `ui_configure`.
 
 ---
 
-## One-Click Setup (After Downloading ZIP)
+## One-Click Setup
 
-No Go or Node.js required on `x86_64` — click **Code → Download ZIP**, extract the folder, and run your OS launcher:
+No Go or Node.js required on `x86_64` — download the pre-packaged archive from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** *(or click **Code → Download ZIP**)*, extract the folder, and run your OS launcher:
+
+- **Windows:** `wt-tac-v1.1.0-windows-amd64.zip` → extract → double-click **`setup-windows.bat`**
+- **Linux / Steam Deck:** `wt-tac-v1.1.0-linux-amd64.tar.gz` → extract → run **`bash setup-linux.sh`**
 
 ### Windows (One-Click)
-1. Extract `wt-tac-main.zip`.
+1. Extract `wt-tac-v1.1.0-windows-amd64.zip` *(or `wt-tac-main.zip`)*.
 2. **Double-click `setup-windows.bat`** in the extracted folder.
    - Automatically verifies `dist\wt-tac.exe`, creates a **`WT-TAC`** Desktop shortcut, scans your War Thunder `Replays` folders, starts the local HTTP/WS/MCP server on port `8787`, and opens `http://127.0.0.1:8787` in your browser.
 
 ### Linux / Steam Deck (One-Click / One-Command)
-1. Extract `wt-tac-main.zip`.
+1. Extract `wt-tac-v1.1.0-linux-amd64.tar.gz` *(or `wt-tac-main.zip`)*.
 2. Run **`bash setup-linux.sh`** inside the extracted folder *(or double-click `setup-linux.sh` → Run in Terminal)*:
    ```bash
    bash setup-linux.sh
