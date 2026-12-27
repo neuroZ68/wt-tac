@@ -1,3 +1,4 @@
+import { translate, useLanguage, categoryLabel } from '../../i18n';
 import React, { useMemo, useState } from 'react';
 import {
   Crosshair,
@@ -54,7 +55,7 @@ const SamPadBlueprintMini: React.FC<{ sam: SamSite }> = ({ sam }) => {
   return (
     <div className="p-2 rounded border space-y-1" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
       <div className="flex justify-between text-[10px] font-mono-tac">
-        <span className="text-cyan-300 font-bold">SAM PAD LAYOUT</span>
+        <span className="text-cyan-300 font-bold">{translate('SAM PAD LAYOUT')}</span>
         <span style={{ color: 'var(--muted)' }}>±{Math.round(maxR)}m</span>
       </div>
       <svg viewBox="-100 -100 200 200" className="w-full h-28 rounded bg-[#050c17] border border-slate-800">
@@ -77,8 +78,8 @@ const SamPadBlueprintMini: React.FC<{ sam: SamSite }> = ({ sam }) => {
         })}
       </svg>
       <div className="flex items-center justify-between text-[9px] font-mono-tac text-slate-400">
-        <span><b className="text-sky-400">S</b> Search · <b className="text-yellow-400">T</b> Track</span>
-        <span><b className="text-orange-400">L</b> TEL · <b className="text-fuchsia-400">C</b> Cover</span>
+        <span><b className="text-sky-400">S</b> {translate('Search ·')} <b className="text-yellow-400">T</b> {translate('Track')}</span>
+        <span><b className="text-orange-400">L</b> TEL · <b className="text-fuchsia-400">C</b> {translate('Cover')}</span>
       </div>
     </div>
   );
@@ -116,9 +117,9 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
     return (
       <div className="p-4 rounded-lg border text-center space-y-2 text-[11px]" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
         <Radar className="w-7 h-7 mx-auto text-cyan-400 opacity-75" />
-        <div className="font-bold text-slate-200">Click Any Unit on the 2D or 3D Map</div>
+        <div className="font-bold text-slate-200">{translate('Click Any Unit on the 2D or 3D Map')}</div>
         <div>
-          Inspect any <b>Aircraft</b>, <b>SAM Site</b>, <b>Coastal ASM</b>, <b>Ship</b>, <b>Base</b>, <b>Airfield</b>, <b>Death Marker</b>, or <b>Nuke Burst</b> to view live telemetry, weapon breakdown, pad blueprint, and match kill history.
+          {translate('Inspect any')} <b>{translate('Aircraft')}</b>, <b>{translate('SAM Site')}</b>, <b>{translate('Coastal ASM')}</b>, <b>{translate('Ship')}</b>, <b>{translate('Base')}</b>, <b>{translate('Airfield')}</b>, <b>{translate('Death Marker')}</b>{translate(', or')} <b>{translate('Nuke Burst')}</b> {translate('to view live telemetry, weapon breakdown, pad blueprint, and match kill history.')}
         </div>
       </div>
     );
@@ -128,7 +129,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
   if (selectedEntity.kind === 'player') {
     const dossier = buildPlayerDossier(match, selectedEntity.playerId, bundle);
     if (!dossier) {
-      return <div className="text-[11px] text-slate-400 p-3">Player telemetry unavailable.</div>;
+      return <div className="text-[11px] text-slate-400 p-3">{translate('Player telemetry unavailable.')}</div>;
     }
     const pTracks = (match.tracks ?? []).filter((t) => t.playerId === selectedEntity.playerId);
     let liveSample: (ReturnType<typeof sampleTrackAtTime> & { craft?: string }) | null = null;
@@ -164,7 +165,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
                     color: dossier.isFriendly ? '#7dd3fc' : '#f9a8d4',
                   }}
                 >
-                  {dossier.isFocus ? 'YOU' : dossier.isFriendly ? 'ALLY' : 'HOSTILE'} · #{dossier.rank}
+                  {dossier.isFocus ? translate('YOU') : dossier.isFriendly ? translate('ALLY') : translate('HOSTILE')} · #{dossier.rank}
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono-tac text-[9px] font-bold">
                   {dossier.playstyle}
@@ -175,12 +176,12 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
                 {dossier.player.name}
               </div>
               <div className="text-[10px] font-mono-tac text-slate-400 truncate">
-                {liveSample?.craft || dossier.player.crafts?.map(formatCraftName).join(', ') || 'Unknown'}
+                {liveSample?.craft || dossier.player.crafts?.map(formatCraftName).join(', ') || translate('Unknown')}
               </div>
             </div>
             <div className="text-right font-mono-tac shrink-0">
               <div className="text-sm font-black text-cyan-300">{dossier.player.score}</div>
-              <div className="text-[9px] text-slate-400">{Math.round(dossier.spm)} pts/m</div>
+              <div className="text-[9px] text-slate-400">{Math.round(dossier.spm)} {translate('pts/m')}</div>
             </div>
           </div>
 
@@ -188,14 +189,14 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
           <div className="grid grid-cols-3 gap-1 font-mono-tac text-[10px]">
             <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
               <div className="text-[9px] text-slate-400">ALT</div>
-              <div className="font-bold text-sky-300">{liveSample ? `${Math.round(liveSample.y)}m` : 'OFF'}</div>
+              <div className="font-bold text-sky-300">{liveSample ? `${Math.round(liveSample.y)}m` : translate('OFF')}</div>
             </div>
             <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-              <div className="text-[9px] text-slate-400">SPD / M</div>
-              <div className="font-bold text-emerald-300">{liveSample ? `${Math.round(liveSample.spd)} · M${mach}` : 'OFF'}</div>
+              <div className="text-[9px] text-slate-400">{translate('SPD / M')}</div>
+              <div className="font-bold text-emerald-300">{liveSample ? `${Math.round(liveSample.spd)} · M${mach}` : translate('OFF')}</div>
             </div>
             <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-              <div className="text-[9px] text-slate-400">HDG / GRID</div>
+              <div className="text-[9px] text-slate-400">{translate('HDG / GRID')}</div>
               <div className="font-bold text-amber-300">
                 {liveSample ? `${String(Math.round(liveSample.headingDeg)).padStart(3, '0')}°${grid ? ` ${grid}` : ''}` : '---'}
               </div>
@@ -214,14 +215,14 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
               }}
             >
               <Crosshair className="w-3 h-3" />
-              <span>{isFollowing ? 'Following' : 'Follow Track'}</span>
+              <span>{isFollowing ? translate('Following') : translate('Follow Track')}</span>
             </button>
             <button
               onClick={() => onChasePlayer3D(dossier.player.playerId)}
               className="py-1.5 px-2 rounded border font-bold flex items-center justify-center gap-1 cursor-pointer bg-cyan-500/15 border-cyan-500/40 text-cyan-200 hover:brightness-110"
             >
               <Video className="w-3 h-3" />
-              <span>3D Chase Cam</span>
+              <span>{translate('3D Chase Cam')}</span>
             </button>
             {!dossier.isFocus && (
               <button
@@ -234,7 +235,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
                 }}
               >
                 <GitCompare className="w-3 h-3" />
-                <span>{isComparing ? 'Comparing ✓' : 'Compare vs Me'}</span>
+                <span>{isComparing ? translate('Comparing ✓') : translate('Compare vs Me')}</span>
               </button>
             )}
             <button
@@ -243,7 +244,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
               style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
             >
               <Target className="w-3 h-3" />
-              <span>Isolate Only</span>
+              <span>{translate('Isolate Only')}</span>
             </button>
             <button
               onClick={() => onToggleHidePlayer(dossier.player.playerId)}
@@ -251,7 +252,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
               style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
             >
               {isHidden ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-              <span>{isHidden ? 'Unhide Track' : 'Hide Track'}</span>
+              <span>{isHidden ? translate('Unhide Track') : translate('Hide Track')}</span>
             </button>
           </div>
         </div>
@@ -259,16 +260,16 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         {/* Combat Scorecard */}
         <div className="p-2.5 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="grid grid-cols-5 gap-1 text-center font-mono-tac text-[10px]">
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">AIR</div><div className="font-bold text-emerald-300">{dossier.player.airKills}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">GND</div><div className="font-bold text-amber-300">{dossier.player.groundKills}</div></div>
+            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">{translate('AIR')}</div><div className="font-bold text-emerald-300">{dossier.player.airKills}</div></div>
+            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">{translate('GND')}</div><div className="font-bold text-amber-300">{dossier.player.groundKills}</div></div>
             <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">SAM</div><div className="font-bold text-orange-400">{dossier.player.samKills}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">NUKE</div><div className="font-bold text-yellow-300">{dossier.nukeCount}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">DTH</div><div className="font-bold text-rose-400">{dossier.player.deaths}</div></div>
+            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">{translate('NUKE')}</div><div className="font-bold text-yellow-300">{dossier.nukeCount}</div></div>
+            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">{translate('DTH')}</div><div className="font-bold text-rose-400">{dossier.player.deaths}</div></div>
           </div>
           <div className="text-[11px] text-slate-300 leading-snug">{dossier.strategySummary}</div>
           {dossier.weaponKills.length > 0 && (
             <div className="space-y-1 pt-1 border-t border-slate-800">
-              <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Lethal Ordnance</div>
+              <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">{translate('Lethal Ordnance')}</div>
               {dossier.weaponKills.slice(0, 5).map((w) => {
                 const maxC = dossier.weaponKills[0].count || 1;
                 return (
@@ -290,12 +291,12 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         {/* Clickable Player Event Timeline */}
         <div className="p-2.5 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-            <span>Combat Log ({dossier.timeline.length})</span>
-            <span className="font-normal text-slate-400">Click to Jump</span>
+            <span>{translate('Combat Log (')}{dossier.timeline.length})</span>
+            <span className="font-normal text-slate-400">{translate('Click to Jump')}</span>
           </div>
           <div className="space-y-1 max-h-60 overflow-y-auto pr-0.5">
             {dossier.timeline.length === 0 ? (
-              <div className="text-[10px] text-slate-400 py-2">No logged kills/deaths for this player.</div>
+              <div className="text-[10px] text-slate-400 py-2">{translate('No logged kills/deaths for this player.')}</div>
             ) : (
               dossier.timeline.map((ev) => (
                 <button
@@ -331,11 +332,11 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
           <div className="flex justify-between items-start gap-2">
             <div>
               <div className="text-[9px] font-mono-tac font-bold uppercase" style={{ color: isEnemy ? '#fdba74' : '#7dd3fc' }}>
-                {isEnemy ? 'HOSTILE SAM SITE' : 'FRIENDLY SAM SITE'} · {sam.g}-KP{sam.kp}
+                {isEnemy ? translate('HOSTILE SAM SITE') : translate('FRIENDLY SAM SITE')} · {sam.g}-KP{sam.kp}
               </div>
               <div className="font-extrabold text-sm mt-0.5">{sam.lbl}</div>
               <div className="text-[10px] font-mono-tac text-slate-400">
-                {sam.sys} · Range {sam.rangeKm} km · Elev {Math.round(sam.y)}m
+                {sam.sys} {translate('· Range')} {sam.rangeKm} {translate('km · Elev')} {Math.round(sam.y)}m
               </div>
             </div>
             {distKm !== null && (
@@ -343,12 +344,12 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
                 <div className="text-xs font-black" style={{ color: distKm <= sam.rangeKm ? '#fb7185' : '#34d399' }}>
                   {distKm.toFixed(1)} km
                 </div>
-                <div className="text-[9px] text-slate-400">from focus</div>
+                <div className="text-[9px] text-slate-400">{translate('from focus')}</div>
               </div>
             )}
           </div>
           <div className="text-[11px] p-2 rounded bg-[#060f1d] border border-slate-800">
-            <b className="text-fuchsia-300">SHORAD Escort:</b> {sam.cov}
+            <b className="text-fuchsia-300">{translate('SHORAD Escort:')}</b> {sam.cov}
           </div>
           <SamPadBlueprintMini sam={sam} />
         </div>
@@ -357,10 +358,10 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         <div className="p-2.5 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1">
             <Skull className="w-3.5 h-3.5" />
-            <span>Your Deaths Near This Site ({audit.focusDeathsHere.length})</span>
+            <span>{translate('Your Deaths Near This Site (')}{audit.focusDeathsHere.length})</span>
           </div>
           {audit.focusDeathsHere.length === 0 ? (
-            <div className="text-[10px] text-slate-400">No focus player SAM/SHORAD deaths recorded inside this site's envelope.</div>
+            <div className="text-[10px] text-slate-400">{translate('No focus player SAM/SHORAD deaths recorded inside this site\'s envelope.')}</div>
           ) : (
             audit.focusDeathsHere.map((d) => (
               <button
@@ -373,7 +374,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
                   <span>{d.killerLabel} ({d.weaponLabel})</span>
                   <span className="font-mono-tac text-[10px]">{d.timeFmt}</span>
                 </div>
-                <div className="text-[10px] text-amber-300">Alt {Math.round(d.altM)}m · Click to replay last 12s</div>
+                <div className="text-[10px] text-amber-300">{translate('Alt')} {Math.round(d.altM)}{translate('m · Click to replay last 12s')}</div>
               </button>
             ))
           )}
@@ -382,11 +383,11 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         {/* Match kills by this SAM class */}
         <div className="p-2.5 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="text-[10px] font-bold uppercase tracking-wider text-orange-300">
-            {sam.sys} / Escort Kills This Match ({audit.systemKills.length})
+            {sam.sys} {translate('/ Escort Kills This Match (')}{audit.systemKills.length})
           </div>
           <div className="space-y-1 max-h-44 overflow-y-auto">
             {audit.systemKills.length === 0 ? (
-              <div className="text-[10px] text-slate-400">No air kills logged by this SAM system family.</div>
+              <div className="text-[10px] text-slate-400">{translate('No air kills logged by this SAM system family.')}</div>
             ) : (
               audit.systemKills.map((k) => (
                 <button
@@ -417,7 +418,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
       <div className="p-3 rounded-lg border space-y-2.5" style={{ backgroundColor: 'var(--surface)', borderColor: '#fb7185' }}>
         <div className="flex justify-between items-start">
           <div>
-            <div className="text-[10px] font-mono-tac text-rose-400 font-bold uppercase">DEATH #{d.index} · {d.cat}</div>
+            <div className="text-[10px] font-mono-tac text-rose-400 font-bold uppercase">{translate('DEATH #')}{d.index} · {categoryLabel(d.cat)}</div>
             <div className="font-extrabold text-sm text-rose-200 mt-0.5">{d.killerLabel}</div>
             <div className="text-[10px] font-mono-tac text-amber-300">{d.weaponLabel} · {d.timeFmt}</div>
           </div>
@@ -427,17 +428,17 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         </div>
         {d.nearestSam && (
           <div className="text-[11px] p-2 rounded bg-[#060f1d] border border-slate-800">
-            Nearest Enemy SAM: <b className="text-orange-300">{d.nearestSam.sam.lbl}</b> ({d.nearestSam.distKm.toFixed(1)} km)
+            {translate('Nearest Enemy SAM:')} <b className="text-orange-300">{d.nearestSam.sam.lbl}</b> ({d.nearestSam.distKm.toFixed(1)} km)
           </div>
         )}
-        {d.aiCause && <div className="text-[11px] text-slate-200"><b className="text-amber-300">Cause:</b> {d.aiCause}</div>}
-        {d.aiFix && <div className="text-[11px] text-emerald-300"><b>Fix:</b> {d.aiFix}</div>}
+        {d.aiCause && <div className="text-[11px] text-slate-200"><b className="text-amber-300">{translate('Cause:')}</b> {d.aiCause}</div>}
+        {d.aiFix && <div className="text-[11px] text-emerald-300"><b>{translate('Fix:')}</b> {d.aiFix}</div>}
         <button
           onClick={() => onWatchLast12s(d.timeSec, d.x, d.z, match.review?.playerId)}
           className="w-full py-2 rounded-md font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer bg-rose-500/20 border border-rose-400/50 text-rose-200 hover:brightness-115"
         >
           <Play className="w-3.5 h-3.5" />
-          <span>Watch Last 12s (Slow-Mo 3×)</span>
+          <span>{translate('Watch Last 12s (Slow-Mo 3×)')}</span>
         </button>
       </div>
     );
@@ -448,14 +449,14 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
     const nb = selectedEntity.nuke;
     return (
       <div className="p-3 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: '#facc15' }}>
-        <div className="text-[10px] font-mono-tac font-bold text-yellow-300 uppercase">NUCLEAR DETONATION #{selectedEntity.index}</div>
-        <div className="font-extrabold text-sm">{nb.killer} · {nb.kills} Kills</div>
+        <div className="text-[10px] font-mono-tac font-bold text-yellow-300 uppercase">{translate('NUCLEAR DETONATION #')}{selectedEntity.index}</div>
+        <div className="font-extrabold text-sm">{nb.killer} · {nb.kills} {translate('Kills')}</div>
         <div className="text-[11px] font-mono-tac text-amber-300">{formatWeaponLabel(nb.weapon)} @ {nb.timeFmt}</div>
         <button
           onClick={() => onWatchLast12s(nb.timeSec, nb.x, nb.z)}
           className="w-full py-1.5 rounded border font-bold text-xs cursor-pointer bg-yellow-500/20 border-yellow-400/50 text-yellow-200"
         >
-          ▶ Replay Strike Impact (Slow-Mo)
+          {translate('▶ Replay Strike Impact (Slow-Mo)')}
         </button>
       </div>
     );
@@ -477,7 +478,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
               <span>{meta.label}</span>
               {m.isLethal && (
                 <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-200 border border-rose-400/40">
-                  {m.killedFocus ? 'KILLED YOU' : 'LETHAL'}
+                  {m.killedFocus ? translate('KILLED YOU') : translate('LETHAL')}
                 </span>
               )}
             </div>
@@ -488,23 +489,23 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
           </div>
           <div className="text-right font-mono-tac shrink-0">
             <div className="text-xs font-bold text-amber-300">{m.slantRangeKm.toFixed(1)} km</div>
-            <div className="text-[9px] text-slate-400">TOF {tof.toFixed(1)}s</div>
+            <div className="text-[9px] text-slate-400">{translate('TOF')} {tof.toFixed(1)}s</div>
           </div>
         </div>
 
         <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-tac">
           <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-            <div className="text-[9px] text-slate-400">LAUNCH</div>
+            <div className="text-[9px] text-slate-400">{translate('LAUNCH')}</div>
             <div className="font-bold text-cyan-300">{formatClock(m.launchSec)}</div>
             <div className="text-[9px] text-slate-400">{Math.round(pStart?.y ?? 0)}m</div>
           </div>
           <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-            <div className="text-[9px] text-slate-400">APEX LOFT</div>
+            <div className="text-[9px] text-slate-400">{translate('APEX LOFT')}</div>
             <div className="font-bold text-amber-300">{Math.round(m.maxAltM)}m</div>
-            <div className="text-[9px] text-slate-400">~M{avgMach.toFixed(1)} avg</div>
+            <div className="text-[9px] text-slate-400">~M{avgMach.toFixed(1)} {translate('avg')}</div>
           </div>
           <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-            <div className="text-[9px] text-slate-400">IMPACT</div>
+            <div className="text-[9px] text-slate-400">{translate('IMPACT')}</div>
             <div className="font-bold text-rose-300">{formatClock(m.impactSec)}</div>
             <div className="text-[9px] text-slate-400">{Math.round(pEnd?.y ?? 0)}m</div>
           </div>
@@ -516,14 +517,14 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
             className="flex-1 py-1.5 rounded border font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer bg-amber-500/20 border-amber-400/50 text-amber-200 hover:brightness-115"
           >
             <Play className="w-3 h-3" />
-            <span>Replay Launch → Hit</span>
+            <span>{translate('Replay Launch → Hit')}</span>
           </button>
           {m.killerId && m.killerId > 0 && (
             <button
               onClick={() => onSelectEntity({ kind: 'player', playerId: m.killerId! })}
               className="px-2.5 py-1.5 rounded border text-[10px] font-bold cursor-pointer bg-sky-500/15 border-sky-400/40 text-sky-200"
             >
-              Shooter
+              {translate('Shooter')}
             </button>
           )}
           {m.victimId && m.victimId > 0 && (
@@ -531,7 +532,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
               onClick={() => onSelectEntity({ kind: 'player', playerId: m.victimId! })}
               className="px-2.5 py-1.5 rounded border text-[10px] font-bold cursor-pointer bg-rose-500/15 border-rose-400/40 text-rose-200"
             >
-              Target
+              {translate('Target')}
             </button>
           )}
         </div>
@@ -543,12 +544,12 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
   const info =
     selectedEntity.kind === 'base'
       ? {
-          tag: `${selectedEntity.base.kind} · Team ${selectedEntity.base.team}`,
+          tag: `${categoryLabel(selectedEntity.base.kind)} · ${translate('Team {team}', { team: selectedEntity.base.team })}`,
           title: selectedEntity.base.lbl,
           grid: `${selectedEntity.base.g}-KP${selectedEntity.base.kp}`,
           x: selectedEntity.base.x,
           z: selectedEntity.base.z,
-          details: [`AA Defenses: ${selectedEntity.base.aa}`, `Elevation: ${Math.round(selectedEntity.base.y)}m`],
+          details: [translate('AA Defenses: {aa}', { aa: selectedEntity.base.aa }), translate('Elevation: {alt}m', { alt: Math.round(selectedEntity.base.y) })],
           color: selectedEntity.base.kind === 'Coastal ASM' ? '#f43f5e' : '#facc15',
         }
       : selectedEntity.kind === 'ship'
@@ -558,26 +559,26 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
             grid: `${selectedEntity.ship.g}-KP${selectedEntity.ship.kp}`,
             x: selectedEntity.ship.x,
             z: selectedEntity.ship.z,
-            details: [`Class: ${selectedEntity.ship.cls}`, `Air-Defense Range: ${selectedEntity.ship.rangeKm} km`],
+            details: [translate('Class: {type}', { type: selectedEntity.ship.cls }), translate('Air-Defense Range: {range} km', { range: selectedEntity.ship.rangeKm })],
             color: '#fb7185',
           }
         : selectedEntity.kind === 'airfield'
           ? {
-              tag: `${selectedEntity.airfield.car ? 'Aircraft Carrier' : 'Airfield'} · Team ${selectedEntity.airfield.team}`,
+              tag: translate('{type} · Team {team}', { type: selectedEntity.airfield.car ? translate('Aircraft Carrier') : translate('Airfield'), team: selectedEntity.airfield.team }),
               title: selectedEntity.airfield.lbl,
               grid: `${selectedEntity.airfield.g}-KP${selectedEntity.airfield.kp}`,
               x: selectedEntity.airfield.x,
               z: selectedEntity.airfield.z,
-              details: [`Coords: (${selectedEntity.airfield.x.toFixed(1)}, ${selectedEntity.airfield.z.toFixed(1)} km)`],
+              details: [translate('Coords: ({x}, {z} km)', { x: selectedEntity.airfield.x.toFixed(1), z: selectedEntity.airfield.z.toFixed(1) })],
               color: selectedEntity.airfield.team === myTeam ? '#22d3ee' : '#fb7185',
             }
           : {
-              tag: `AEW / EWR Radar · Team ${selectedEntity.aew.team}`,
+              tag: translate('AEW / EWR Radar · Team {team}', { team: selectedEntity.aew.team }),
               title: selectedEntity.aew.lbl,
               grid: `${selectedEntity.aew.g}-KP${selectedEntity.aew.kp}`,
               x: selectedEntity.aew.x,
               z: selectedEntity.aew.z,
-              details: [`Class: ${selectedEntity.aew.cls}`, `Elevation: ${Math.round(selectedEntity.aew.y)}m`],
+              details: [translate('Class: {type}', { type: selectedEntity.aew.cls }), translate('Elevation: {alt}m', { alt: Math.round(selectedEntity.aew.y) })],
               color: '#c084fc',
             };
 
@@ -593,7 +594,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         {distKm !== null && (
           <div className="text-right font-mono-tac">
             <div className="text-xs font-bold text-cyan-300">{distKm.toFixed(1)} km</div>
-            <div className="text-[9px] text-slate-400">from focus</div>
+            <div className="text-[9px] text-slate-400">{translate('from focus')}</div>
           </div>
         )}
       </div>
@@ -623,12 +624,13 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
   onSelectDeath,
   onWatchLast12s,
 }) => {
-  const autopsy = useMemo(() => buildDeathAutopsy(match, bundle), [match, bundle]);
+  const language = useLanguage();
+  const autopsy = useMemo(() => buildDeathAutopsy(match, bundle), [match, bundle, language]);
 
   if (autopsy.totalDeaths === 0) {
     return (
       <div className="p-4 rounded-lg border text-center text-xs text-emerald-300" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-        Flawless sortie — 0 deaths recorded!
+        {translate('Flawless sortie — 0 deaths recorded!')}
       </div>
     );
   }
@@ -640,17 +642,17 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
         <div className="flex items-center justify-between">
           <span className="font-bold uppercase tracking-wider text-[10px] text-rose-400 flex items-center gap-1.5">
             <ShieldAlert className="w-3.5 h-3.5" />
-            Death Cause Breakdown ({autopsy.totalDeaths})
+            {translate('Death Cause Breakdown (')}{autopsy.totalDeaths})
           </span>
           <span className="font-mono-tac text-[10px] text-amber-300">
-            Avg Alt {Math.round(autopsy.avgDeathAltM)}m
+            {translate('Avg Alt')} {Math.round(autopsy.avgDeathAltM)}m
           </span>
         </div>
         <div className="space-y-1.5">
           {autopsy.byCategory.map((row) => (
             <div key={row.cat} className="space-y-0.5">
               <div className="flex justify-between text-[10px] font-mono-tac">
-                <span className="font-bold" style={{ color: row.color }}>{row.cat}</span>
+                <span className="font-bold" style={{ color: row.color }}>{categoryLabel(row.cat)}</span>
                 <span>{row.count} ({row.pct}%)</span>
               </div>
               <div className="h-1.5 rounded bg-slate-800 overflow-hidden">
@@ -664,7 +666,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
       {/* Exact AA / Player Killer Leaderboard */}
       <div className="p-3 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
         <div className="font-bold uppercase tracking-wider text-[10px] text-orange-300">
-          What Killed You (AA / Weapon Matrix)
+          {translate('What Killed You (AA / Weapon Matrix)')}
         </div>
         {autopsy.byKiller.map((row) => (
           <button
@@ -691,7 +693,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
       {/* Chronological Death Cards with 1-Click Watch Last 12s */}
       <div className="space-y-1.5">
         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-          Every Death — Replay Final 12 Seconds
+          {translate('Every Death — Replay Final 12 Seconds')}
         </div>
         {autopsy.deaths.map((d) => (
           <div
@@ -706,7 +708,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
               >
                 <div className="flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded text-[9px] font-mono-tac font-bold" style={{ backgroundColor: `${deathCatColor(d.cat)}28`, color: deathCatColor(d.cat) }}>
-                    #{d.index} {d.cat}
+                    #{d.index} {categoryLabel(d.cat)}
                   </span>
                   <span className="font-bold text-xs truncate text-rose-200">{d.killerLabel}</span>
                 </div>
@@ -718,17 +720,17 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
             </div>
             {d.nearestSam && (
               <div className="text-[10px] text-slate-400">
-                Near <b className="text-orange-300">{d.nearestSam.sam.lbl}</b> ({d.nearestSam.distKm.toFixed(1)} km)
+                {translate('Near')} <b className="text-orange-300">{d.nearestSam.sam.lbl}</b> ({d.nearestSam.distKm.toFixed(1)} km)
               </div>
             )}
-            {d.aiCause && <div className="text-[10px] text-slate-300 leading-snug"><b className="text-amber-300">Cause:</b> {d.aiCause}</div>}
-            {d.aiFix && <div className="text-[10px] text-emerald-300 leading-snug"><b>Fix:</b> {d.aiFix}</div>}
+            {d.aiCause && <div className="text-[10px] text-slate-300 leading-snug"><b className="text-amber-300">{translate('Cause:')}</b> {d.aiCause}</div>}
+            {d.aiFix && <div className="text-[10px] text-emerald-300 leading-snug"><b>{translate('Fix:')}</b> {d.aiFix}</div>}
             <button
               onClick={() => onWatchLast12s(d.timeSec, d.x, d.z, match.review?.playerId)}
               className="w-full py-1 rounded border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer bg-rose-500/15 border-rose-500/40 text-rose-200 hover:brightness-115"
             >
               <Play className="w-3 h-3" />
-              <span>Watch Last 12s ({formatClock(Math.max(0, d.timeSec - 12))} → {d.timeFmt})</span>
+              <span>{translate('Watch Last 12s (')}{formatClock(Math.max(0, d.timeSec - 12))} → {d.timeFmt})</span>
             </button>
           </div>
         ))}
@@ -770,7 +772,8 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
   const [sideFilter, setSideFilter] = useState<'all' | 'friendly' | 'enemy'>('all');
   const [sortCol, setSortCol] = useState<'score' | 'airKills' | 'groundKills' | 'deaths'>('score');
 
-  const rackers = useMemo(() => buildScoreRackersReport(match, bundle), [match, bundle]);
+  const language = useLanguage();
+  const rackers = useMemo(() => buildScoreRackersReport(match, bundle), [match, bundle, language]);
   const filteredRackers = useMemo(
     () =>
       rackers.filter((r) => {
@@ -804,7 +807,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
           }}
         >
           <Trophy className="w-3 h-3" />
-          <span>Top Score Rackers</span>
+          <span>{translate('Top Score Rackers')}</span>
         </button>
         <button
           onClick={() => setSubMode('roster')}
@@ -815,7 +818,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
           }}
         >
           <Flame className="w-3 h-3" />
-          <span>Full Roster ({sortedRoster.length})</span>
+          <span>{translate('Full Roster (')}{sortedRoster.length})</span>
         </button>
       </div>
 
@@ -823,9 +826,9 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
         <>
           <div className="grid grid-cols-3 gap-1 text-[10px] font-mono-tac">
             {([
-              { id: 'all', l: 'All Leaders' },
-              { id: 'friendly', l: 'Friendly' },
-              { id: 'enemy', l: 'Enemy' },
+              { id: 'all', l: translate('All Leaders') },
+              { id: 'friendly', l: translate('Friendly') },
+              { id: 'enemy', l: translate('Enemy') },
             ] as const).map((f) => (
               <button
                 key={f.id}
@@ -869,7 +872,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
                         </span>
                         <span className="font-bold text-xs truncate">
                           {r.player.name}
-                          {r.isFocus ? ' (YOU)' : ''}
+                          {r.isFocus ? ' ' + translate('(YOU)') : ''}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1 mt-1">
@@ -894,7 +897,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
                     <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-emerald-300">{r.player.airKills}A</span>
                     <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-amber-300">{r.player.groundKills}G</span>
                     {r.player.samKills > 0 && <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-orange-400">{r.player.samKills} SAM</span>}
-                    {r.player.navalKills > 0 && <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-sky-300">{r.player.navalKills} Ship</span>}
+                    {r.player.navalKills > 0 && <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-sky-300">{r.player.navalKills} {translate('Ship')}</span>}
                     {r.nukeCount > 0 && <span className="px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-300 font-bold">{r.nukeCount}☢ ({r.nukeKills}k)</span>}
                     <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-rose-400">{r.player.deaths}D</span>
                   </div>
@@ -903,7 +906,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
                   <div className="text-[10px] text-slate-300 leading-snug">{r.whatTheyreDoing}</div>
                   {r.topWeapons.length > 0 && (
                     <div className="text-[9px] font-mono-tac text-slate-400 truncate">
-                      Ordnance: {r.topWeapons.join(' · ')}
+                      {translate('Ordnance:')} {r.topWeapons.join(' · ')}
                     </div>
                   )}
 
@@ -913,13 +916,13 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
                       className="py-1 rounded border font-semibold cursor-pointer"
                       style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--text)' }}
                     >
-                      Inspect
+                      {translate('Inspect')}
                     </button>
                     <button
                       onClick={() => onFollowPlayer(r.player.playerId, r.primaryTrackStartSec, r.primaryPos)}
                       className="py-1 rounded border font-semibold cursor-pointer bg-cyan-500/15 border-cyan-500/40 text-cyan-200"
                     >
-                      Watch
+                      {translate('Watch')}
                     </button>
                     {!r.isFocus ? (
                       <button
@@ -931,11 +934,11 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
                           color: isComparing ? '#6ee7b7' : 'var(--muted)',
                         }}
                       >
-                        {isComparing ? 'Diff ✓' : 'Compare'}
+                        {isComparing ? translate('Diff ✓') : translate('Compare')}
                       </button>
                     ) : (
                       <span className="py-1 rounded border text-center font-mono-tac text-amber-300 border-amber-500/30 bg-amber-500/10">
-                        YOU
+                        {translate('YOU')}
                       </span>
                     )}
                   </div>
@@ -948,10 +951,10 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
         <div className="space-y-2">
           <div className="grid grid-cols-4 gap-1 text-[10px] font-mono-tac">
             {([
-              { k: 'score', l: 'PTS' },
-              { k: 'airKills', l: 'AIR' },
-              { k: 'groundKills', l: 'GND' },
-              { k: 'deaths', l: 'DTH' },
+              { k: 'score', l: translate('PTS') },
+              { k: 'airKills', l: translate('AIR') },
+              { k: 'groundKills', l: translate('GND') },
+              { k: 'deaths', l: translate('DTH') },
             ] as const).map((s) => (
               <button
                 key={s.k}

@@ -1,3 +1,4 @@
+import { translate, outcomeLabel } from '../i18n';
 import React, { useMemo, useState } from 'react';
 import {
   FileCode2,
@@ -64,9 +65,9 @@ export const MatchLibrary: React.FC = () => {
       {/* Header & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-extrabold tracking-wide">Replay Match Library</h1>
+          <h1 className="text-lg font-extrabold tracking-wide">{translate('Replay Match Library')}</h1>
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            {replays.length} indexed <code className="font-mono-tac">.wrpl</code> replays · Auto-watched in real time
+            {replays.length} {translate('indexed')} <code className="font-mono-tac">.wrpl</code> {translate('replays · Auto-watched in real time')}
           </p>
         </div>
 
@@ -82,7 +83,7 @@ export const MatchLibrary: React.FC = () => {
             }}
           >
             <FolderSearch className={`w-3.5 h-3.5 ${scanningReplays ? 'animate-spin' : ''}`} />
-            <span>{scanningReplays ? 'Scanning...' : 'Scan Folders'}</span>
+            <span>{scanningReplays ? translate('Scanning...') : translate('Scan Folders')}</span>
           </button>
 
           <button
@@ -92,7 +93,7 @@ export const MatchLibrary: React.FC = () => {
             style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Analyze Latest</span>
+            <span>{translate('Analyze Latest')}</span>
           </button>
         </div>
       </div>
@@ -106,7 +107,7 @@ export const MatchLibrary: React.FC = () => {
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
             <span>
-              <strong className="text-amber-200">{pendingAI.length} replay(s)</strong> queued for external AI debrief via MCP (newest:{' '}
+              <strong className="text-amber-200">{pendingAI.length} {translate('replay(s)')}</strong> {translate('queued for external AI debrief via MCP (newest:')}{' '}
               <span className="font-mono-tac">{pendingAI[0].mapLabel || pendingAI[0].fileName}</span>)
             </span>
           </div>
@@ -114,12 +115,12 @@ export const MatchLibrary: React.FC = () => {
             onClick={() => {
               const p = `Analyze my queued War Thunder replay(s) via wt-tac MCP: call replay_poll_pending(), read newestPacket, and publish a full tactical debrief + annotations + replay map layers using replay_publish_analysis.`;
               void navigator.clipboard?.writeText(p);
-              addToast({ title: 'Copied Pending AI Prompt', message: 'Paste into Antigravity / Claude / Codex', level: 'success' });
+              addToast({ title: translate('Copied Pending AI Prompt'), message: translate('Paste into Antigravity / Claude / Codex'), level: 'success' });
             }}
             className="px-3 py-1 rounded-md text-xs font-bold cursor-pointer"
             style={{ backgroundColor: '#facc15', color: '#040810' }}
           >
-            Copy Pending AI Prompt
+            {translate('Copy Pending AI Prompt')}
           </button>
         </div>
       )}
@@ -133,7 +134,7 @@ export const MatchLibrary: React.FC = () => {
           <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
           <input
             type="text"
-            placeholder="Search map, aircraft, player, filename..."
+            placeholder={translate('Search map, aircraft, player, filename...')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full bg-transparent text-xs outline-none"
@@ -146,9 +147,9 @@ export const MatchLibrary: React.FC = () => {
         >
           {(
             [
-              { id: 'all', label: 'All' },
-              { id: 'nuclear_escalation', label: 'Nuclear Escalation' },
-              { id: 'air_rb', label: 'Air RB' },
+              { id: 'all', label: translate('All') },
+              { id: 'nuclear_escalation', label: translate('Nuclear Escalation') },
+              { id: 'air_rb', label: translate('Air RB') },
             ] as { id: ModeFilter; label: string }[]
           ).map((f) => (
             <button
@@ -172,7 +173,7 @@ export const MatchLibrary: React.FC = () => {
           className="p-8 rounded-xl border text-center text-xs"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
         >
-          No replays matched your filter. Click <strong>Scan Folders</strong> to index your War Thunder Replays directory.
+          {translate('No replays matched your filter. Click')} <strong>{translate('Scan Folders')}</strong> {translate('to index your War Thunder Replays directory.')}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -198,21 +199,21 @@ export const MatchLibrary: React.FC = () => {
                             color: isNE ? '#fef08a' : 'var(--accent)',
                           }}
                         >
-                          {isNE ? 'Nuke Esc' : r.gameType === 'air_rb' ? 'Air RB' : r.gameType}
+                          {isNE ? translate('Nuke Esc') : r.gameType === 'air_rb' ? translate('Air RB') : r.gameType}
                         </span>
                         {r.isMirror && (
                           <span className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] bg-purple-500/15 text-purple-300 border border-purple-500/40">
-                            MIRROR
+                            {translate('MIRROR')}
                           </span>
                         )}
                         {r.aiStatus === 'analyzed' && (
                           <span className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                            AI {r.aiGrade || 'DONE'}
+                            {translate('AI')} {r.aiGrade || translate('DONE')}
                           </span>
                         )}
                         {r.aiStatus === 'pending' && (
                           <span className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                            AI QUEUED
+                            {translate('AI QUEUED')}
                           </span>
                         )}
                       </div>
@@ -232,7 +233,7 @@ export const MatchLibrary: React.FC = () => {
                           color: sum.outcome === 'Victory' ? '#34d399' : '#f87171',
                         }}
                       >
-                        {sum.outcome}
+                        {outcomeLabel(sum.outcome)}
                       </span>
                     )}
                   </div>
@@ -247,21 +248,21 @@ export const MatchLibrary: React.FC = () => {
                       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
                     >
                       <div>
-                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>RANK</div>
+                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>{translate('RANK')}</div>
                         <div className="font-bold">#{sum.rank}/{sum.totalPlayers}</div>
                       </div>
                       <div>
-                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>SCORE</div>
+                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>{translate('SCORE')}</div>
                         <div className="font-bold text-cyan-300">{sum.score}</div>
                       </div>
                       <div>
-                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>KILLS</div>
+                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>{translate('KILLS')}</div>
                         <div className="font-bold text-emerald-300">
                           {sum.airKills}A/{sum.groundKills}G
                         </div>
                       </div>
                       <div>
-                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>DEATHS</div>
+                        <div className="text-[9px]" style={{ color: 'var(--muted)' }}>{translate('DEATHS')}</div>
                         <div className="font-bold text-rose-400">{sum.deaths}</div>
                       </div>
                     </div>
@@ -270,7 +271,7 @@ export const MatchLibrary: React.FC = () => {
                       className="p-2 rounded-lg border text-[11px]"
                       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                     >
-                      Header indexed · Click Decode to extract 32-player tracks, ordnance &amp; coaching
+                      {translate('Header indexed · Click Decode to extract 32-player tracks, ordnance & coaching')}
                     </div>
                   )}
                 </div>
@@ -287,11 +288,11 @@ export const MatchLibrary: React.FC = () => {
                           void requestReplayAI(r.id).then((res) => {
                             if (res?.mcpPrompt) {
                               void navigator.clipboard?.writeText(res.mcpPrompt);
-                              addToast({ title: 'Queued for AI (MCP)', message: 'Prompt copied to clipboard', level: 'success' });
+                              addToast({ title: translate('Queued for AI (MCP)'), message: translate('Prompt copied to clipboard'), level: 'success' });
                             }
                           });
                         }}
-                        title="Queue for AI Debrief via MCP"
+                        title={translate('Queue for AI Debrief via MCP')}
                         className="p-1.5 rounded border cursor-pointer hover:brightness-110"
                         style={{ borderColor: 'rgba(250,204,21,0.4)', color: '#facc15' }}
                       >
@@ -303,7 +304,7 @@ export const MatchLibrary: React.FC = () => {
                       <button
                         onClick={() => void decodeReplay(r.id)}
                         disabled={isBusy}
-                        title="Re-decode Replay"
+                        title={translate('Re-decode Replay')}
                         className="p-1.5 rounded border cursor-pointer"
                         style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
                       >
@@ -322,7 +323,7 @@ export const MatchLibrary: React.FC = () => {
                       }}
                     >
                       {r.decoded ? <Play className="w-3.5 h-3.5" /> : <FileCode2 className="w-3.5 h-3.5" />}
-                      <span>{isBusy ? 'Decoding...' : r.decoded ? 'Open Studio' : 'Decode'}</span>
+                      <span>{isBusy ? translate('Decoding...') : r.decoded ? translate('Open Studio') : translate('Decode')}</span>
                     </button>
                   </div>
                 </div>

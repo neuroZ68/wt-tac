@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import type { AircraftProfile, SamSite } from '../types';
 
 export interface OrdnanceSplashProfile {
@@ -19,7 +20,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 22,
     damageM: 38,
-    note: 'Precision HE unitary glide bomb',
+    get note() { return translate('Precision HE unitary glide bomb'); },
     tags: ['jsow', 'agm-154', 'agm_154', 'fa_18', 'f_18', 'f_15', 'f_16'],
   },
   {
@@ -29,7 +30,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 52,
     damageM: 75,
-    note: 'Wide submunition saturation footprint',
+    get note() { return translate('Wide submunition saturation footprint'); },
     tags: ['cluster', 'gb6', 'gb-6', 'gb6a', 'agm-154a', 'j_15', 'j_10', 'jh_7', 'fa_18'],
   },
   {
@@ -39,7 +40,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 12,
     damageM: 22,
-    note: 'Small diameter bomb — tight CEP needed',
+    get note() { return translate('Small diameter bomb — tight CEP needed'); },
     tags: ['sdb', 'gbu-39', 'gbu_39', 'gbu-53', 'gbu_53', 'f_15ex', 'f_35', 'f_16'],
   },
   {
@@ -49,7 +50,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 20,
     damageM: 34,
-    note: 'Standard 250 kg GPS/INS warhead',
+    get note() { return translate('Standard 250 kg GPS/INS warhead'); },
     tags: ['gbu-38', 'gbu_38', 'kab-500', 'kab_500', 'paveway iv', 'aasm', 'ls-6', 'hammers', 'f_35', 'rafale', 'typhoon', 'ef_2000', 'su_30', 'su_34', 'j_15'],
   },
   {
@@ -59,7 +60,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 26,
     damageM: 44,
-    note: 'Medium HE blast — reliable radar kill',
+    get note() { return translate('Medium HE blast — reliable radar kill'); },
     tags: ['gbu-32', 'gbu_32', 'gbu-16', 'pgm-500', 'f_15', 'f_18', 'fa_18', 'f_35'],
   },
   {
@@ -69,7 +70,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 38,
     damageM: 62,
-    note: 'Heavy blast — can multi-kill adjacent units',
+    get note() { return translate('Heavy blast — can multi-kill adjacent units'); },
     tags: ['gbu-31', 'gbu_31', 'kab-1500', 'fab-1500', 'fab_1500', 'umpk', 'su_30', 'su_34', 'f_15', 'f_35'],
   },
   {
@@ -79,7 +80,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'standoff_cruise',
     lethalM: 22,
     damageM: 36,
-    note: 'Standoff HE cruise / AGM warhead',
+    get note() { return translate('Standoff HE cruise / AGM warhead'); },
     tags: ['kh-38', 'kh_38', 'kh-59', 'kh_59', 'kd-88', 'kd_88', 'grom', 'su_30', 'su_34', 'su_25', 'j_15', 'j_10'],
   },
   {
@@ -89,7 +90,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'arm',
     lethalM: 35,
     damageM: 55,
-    note: 'Proximity frag warhead vs radar emitters',
+    get note() { return translate('Proximity frag warhead vs radar emitters'); },
     tags: ['agm-88', 'agm_88', 'harm', 'ld-10', 'ld_10', 'ld10', 'kh-31', 'kh_31', 'f_16', 'f_18', 'fa_18', 'f_35', 'j_15', 'j_10', 'su_30'],
   },
   {
@@ -99,7 +100,7 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     kind: 'glide_gps',
     lethalM: 55,
     damageM: 90,
-    note: 'Massive area overpressure kill zone',
+    get note() { return translate('Massive area overpressure kill zone'); },
     tags: ['fab-3000', 'fab_3000', 'su_34'],
   },
 ];
@@ -221,7 +222,7 @@ export function buildPoiSubTargets(site: SamSite): PoiSubTarget[] {
         id: `${site.key}:pad:0`,
         index: 0,
         role: 'PAD',
-        label: 'RDR 1 · Pad Center',
+        label: translate('RDR 1 · Pad Center'),
         shortLabel: 'RDR 1',
         isRadar: true,
         xKm: site.x,
@@ -418,7 +419,7 @@ export function formatNudge(
     bearingDeg,
     cardinal,
     arrow,
-    deltaText: parts.join(' · ') || 'dead center',
+    deltaText: parts.join(' · ') || translate('dead center'),
   };
 }
 

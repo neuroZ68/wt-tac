@@ -1,3 +1,4 @@
+import { translate, categoryLabel } from '../i18n';
 import type {
   AewRadar,
   AirfieldSite,
@@ -146,6 +147,22 @@ export interface NarratorCue {
 }
 
 export function formatWeaponLabel(raw: string): string {
+  return localizedWeaponLabel(canonicalWeaponLabel(raw));
+}
+
+export function localizedWeaponLabel(label: string): string {
+  switch (label) {
+    case 'Gun / Terrain':
+    case 'Tactical Nuke':
+    case 'Guided Bomb':
+      return translate(label);
+    default:
+      return label;
+  }
+}
+
+// Shared replay filters use the same weapon keys across languages.
+export function canonicalWeaponLabel(raw: string): string {
   if (!raw) return 'Gun / Terrain';
   const s = raw.toLowerCase();
   // Tactical Nukes
@@ -252,7 +269,7 @@ export function formatWeaponLabel(raw: string): string {
 }
 
 export function formatUnitKillerLabel(raw: string): string {
-  if (!raw) return 'Terrain / Self';
+  if (!raw) return translate('Terrain / Self');
   const s = raw.toLowerCase();
   if (s.includes('pantsyr') || s.includes('pantsir')) return 'Pantsir-S1 (SHORAD)';
   if (s.includes('2s6')) return '2S6 Tunguska (SHORAD)';
@@ -298,42 +315,42 @@ function inferPlaystyle(
 
   if (nukeCount >= 2) {
     return {
-      playstyle: 'Nuke Striker',
+      playstyle: translate('Nuke Striker'),
       primaryEngine: `${nukeCount}x B61 Nukes · ${totalGround} Gnd / ${p.airKills} Air`,
     };
   }
   if (p.navalKills >= 2) {
     return {
-      playstyle: 'Anti-Ship Hunter',
-      primaryEngine: `${p.navalKills} Ships Sunk · ${totalGround} Gnd / ${p.airKills} Air`,
+      playstyle: translate('Anti-Ship Hunter'),
+      primaryEngine: translate('{ships} Ships Sunk · {ground} Gnd / {air} Air', { ships: p.navalKills, ground: totalGround, air: p.airKills }),
     };
   }
   if (p.samKills >= 5 || weaponsStr.includes('jsow') || weaponsStr.includes('154') || weaponsStr.includes('kh_31p')) {
     return {
-      playstyle: 'SEAD Specialist',
-      primaryEngine: `${p.samKills} SAMs · ${totalGround} Gnd / ${p.airKills} Air`,
+      playstyle: translate('SEAD Specialist'),
+      primaryEngine: translate('{sams} SAMs · {ground} Gnd / {air} Air', { sams: p.samKills, ground: totalGround, air: p.airKills }),
     };
   }
   if (p.airKills >= 6 && p.airKills >= totalGround * 0.7) {
     return {
-      playstyle: avgBvrKm >= 14 || avgAltM >= 4500 ? 'BVR Air Superiority' : 'CAP Dogfighter',
+      playstyle: avgBvrKm >= 14 || avgAltM >= 4500 ? translate('BVR Air Superiority') : translate('CAP Dogfighter'),
       primaryEngine: `${p.airKills} Air Kills${avgBvrKm > 1 ? ` (avg ${avgBvrKm.toFixed(1)} km)` : ''}`,
     };
   }
   if (totalGround >= 10 || p.damageZone >= 1500) {
     return {
-      playstyle: nukeCount === 1 ? 'Nuke & Strike' : 'Ground / Depot Striker',
+      playstyle: nukeCount === 1 ? translate('Nuke & Strike') : translate('Ground / Depot Striker'),
       primaryEngine: `${totalGround} Ground${p.samKills > 0 ? ` (${p.samKills} SAM)` : ''}${nukeCount ? ' + 1 Nuke' : ''}`,
     };
   }
   if (p.airKills >= 3 && totalGround >= 3) {
     return {
-      playstyle: 'Multi-Role Carry',
+      playstyle: translate('Multi-Role Carry'),
       primaryEngine: `${p.airKills} Air · ${totalGround} Ground`,
     };
   }
   return {
-    playstyle: p.airKills >= totalGround ? 'Fighter CAP' : 'Strike Support',
+    playstyle: p.airKills >= totalGround ? translate('Fighter CAP') : translate('Strike Support'),
     primaryEngine: `${p.airKills}A / ${totalGround}G${p.navalKills ? ` / ${p.navalKills}N` : ''}`,
   };
 }
@@ -423,7 +440,7 @@ export function buildPlayerDossier(
         tSec: k.timeSec,
         tFmt: k.timeFmt,
         kind: (k.category as PlayerTimelineItem['kind']) || 'ground',
-        title: `Destroyed ${k.victimName || formatUnitKillerLabel(k.victimModel)}`,
+        title: translate('Destroyed {target}', { target: k.victimName || formatUnitKillerLabel(k.victimModel) }),
         detail: `${wLbl}${k.slantRangeKm ? ` · ${k.slantRangeKm.toFixed(1)} km` : ''} [${k.category}]`,
         x: k.hasVPos ? k.vx : k.hasKPos ? k.kx : undefined,
         z: k.hasVPos ? k.vz : k.hasKPos ? k.kz : undefined,
@@ -435,7 +452,7 @@ export function buildPlayerDossier(
         tSec: k.timeSec,
         tFmt: k.timeFmt,
         kind: 'death',
-        title: `Shot down by ${k.killerName || formatUnitKillerLabel(k.killerModel)}`,
+        title: translate('Shot down by {killer}', { killer: k.killerName || formatUnitKillerLabel(k.killerModel) }),
         detail: `${formatWeaponLabel(k.weapon)}${k.vAlt ? ` @ ${Math.round(k.vAlt)}m` : ''}${k.slantRangeKm ? ` · ${k.slantRangeKm.toFixed(1)} km` : ''}`,
         x: k.hasVPos ? k.vx : undefined,
         z: k.hasVPos ? k.vz : undefined,
@@ -457,7 +474,7 @@ export function buildPlayerDossier(
         tSec: nb.timeSec,
         tFmt: nb.timeFmt,
         kind: 'nuke',
-        title: `NUKE DROP #${nukeCount} (${nb.kills} kills)`,
+        title: translate('NUKE DROP #{index} ({count} kills)', { index: nukeCount, count: nb.kills }),
         detail: wLbl,
         x: nb.x,
         z: nb.z,
@@ -470,10 +487,10 @@ export function buildPlayerDossier(
   const avgBvrKm = bvrN > 0 ? bvrSum / bvrN : 0;
   const { playstyle, primaryEngine } = inferPlaystyle(player, nukeCount, tm.avgAltM, avgBvrKm, weaponMap);
 
-  const craftsStr = (player.crafts ?? []).slice(0, 2).map(formatCraftName).join(' / ') || 'Unknown aircraft';
-  const gridsStr = tm.topGrids.length > 0 ? ` centered on ${tm.topGrids.join(', ')}` : '';
+  const craftsStr = (player.crafts ?? []).slice(0, 2).map(formatCraftName).join(' / ') || translate('Unknown aircraft');
+  const gridsStr = tm.topGrids.length > 0 ? ' ' + translate('centered on {grids}', { grids: tm.topGrids.join(', ') }) : '';
   const altStr = tm.avgAltM > 0 ? ` averaging ${Math.round(tm.avgAltM)}m (peak ${Math.round(tm.peakAltM)}m)` : '';
-  const strategySummary = `Flew ${craftsStr}${altStr}${gridsStr}. ${primaryEngine}.`;
+  const strategySummary = translate('Flew {craft}{alt}{grids}. {detail}.', { craft: craftsStr, alt: altStr, grids: gridsStr, detail: primaryEngine });
 
   const sorties = playerTracks.map((tr, i) => ({
     index: i + 1,
@@ -716,7 +733,7 @@ export function buildSamSiteAudit(match: DecodedMatch, sam: SamSite, myTeam: num
 
 export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): NarratorCue[] {
   const cues: NarratorCue[] = [];
-  const focusName = match.review?.playerName || 'Pilot';
+  const focusName = match.review?.playerName || translate('Pilot');
   const focusId = match.review?.playerId;
   const ai = match.aiAnalysis;
   const durationS = Math.max(60, match.header.durationS || 60);
@@ -725,7 +742,7 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
   const introStart = Math.max(0, Math.min(25, (match.tracks?.find((t) => t.playerId === focusId)?.startSec ?? 0)));
   const introText = ai?.headline
     ? `${match.meta.mapLabel || match.header.level}: ${ai.headline}`
-    : `${match.meta.mapLabel || match.header.level} (${match.header.gameType === 'nuclear_escalation' ? 'Nuclear Escalation' : 'Air RB'}). ${focusName} finished #${match.review.overallRank} of ${match.review.totalPlayers} with ${match.review.score} points — ${match.review.airKills} air, ${match.review.groundKills} ground, ${match.review.deaths} deaths.`;
+    : translate('{map} ({mode}). {pilot} finished #{rank} of {total} with {score} points — {air} air, {ground} ground, {deaths} deaths.', { map: match.meta.mapLabel || match.header.level, mode: match.header.gameType === 'nuclear_escalation' ? translate('Nuclear Escalation') : translate('Air RB'), pilot: focusName, rank: match.review.overallRank, total: match.review.totalPlayers, score: match.review.score, air: match.review.airKills, ground: match.review.groundKills, deaths: match.review.deaths });
   cues.push({
     id: 'brief_intro',
     tSec: introStart,
@@ -733,7 +750,7 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
     speaker: ai ? 'AI ANALYST' : 'AWACS SKYEYE',
     tag: 'BRIEF',
     color: '#38bdf8',
-    headline: `MISSION DEBRIEF · ${match.meta.mapLabel || match.header.level}`,
+    headline: translate('MISSION DEBRIEF · {map}', { map: match.meta.mapLabel || match.header.level }),
     text: introText,
     spokenText: introText,
     priority: 100,
@@ -765,8 +782,8 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
   for (const d of autopsy.deaths) {
     const tCue = Math.max(0, d.timeSec - 4);
     const causeBit = d.aiCause
-      ? `${d.aiCause} Fix: ${d.aiFix || ''}`
-      : `Downed by ${d.killerLabel} (${d.weaponLabel}) at ${Math.round(d.altM)} meters${d.gridLabel ? ` over ${d.gridLabel}` : ''}${d.nearestSam ? `, ${d.nearestSam.distKm.toFixed(1)} km from ${d.nearestSam.sam.lbl}` : ''}.`;
+      ? `${d.aiCause} ${translate('Fix:')} ${d.aiFix || ''}`
+      : translate('Downed by {killer} ({weapon}) at {alt} meters{grid}{sam}.', { killer: d.killerLabel, weapon: d.weaponLabel, alt: Math.round(d.altM), grid: d.gridLabel ? ' ' + translate('over {grid}', { grid: d.gridLabel }) : '', sam: d.nearestSam ? ', ' + translate('{distance} km from {site}', { distance: d.nearestSam.distKm.toFixed(1), site: d.nearestSam.sam.lbl }) : '' });
     cues.push({
       id: `death_${d.index}_${Math.round(d.timeSec)}`,
       tSec: tCue,
@@ -774,9 +791,9 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
       speaker: d.aiCause ? 'AI ANALYST' : 'AWACS SKYEYE',
       tag: 'DEATH',
       color: '#fb7185',
-      headline: `AIRCRAFT LOST · ${d.killerLabel} (${d.cat})`,
+      headline: translate('AIRCRAFT LOST · {killer} ({cat})', { killer: d.killerLabel, cat: categoryLabel(d.cat) }),
       text: causeBit,
-      spokenText: `Warning, ${focusName} shot down by ${d.killerLabel} using ${d.weaponLabel}. ${d.aiFix ? d.aiFix : ''}`,
+      spokenText: translate('Warning, {pilot} shot down by {killer} using {weapon}. {fix}', { pilot: focusName, killer: d.killerLabel, weapon: d.weaponLabel, fix: d.aiFix ? d.aiFix : '' }),
       priority: 95,
       focusX: d.x,
       focusZ: d.z,
@@ -795,11 +812,11 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
       speaker: 'AWACS SKYEYE',
       tag: 'NUKE',
       color: '#facc15',
-      headline: isMine ? `TACTICAL NUKE IMPACT · ${nb.kills} KILLS` : `NUCLEAR DETONATION · ${nb.killer} (${nb.kills}k)`,
-      text: `${nb.killer} detonated ${wLbl} destroying ${nb.kills} target${nb.kills === 1 ? '' : 's'} at ${formatClock(nb.timeSec)}.`,
+      headline: isMine ? translate('TACTICAL NUKE IMPACT · {count} KILLS', { count: nb.kills }) : translate('NUCLEAR DETONATION · {pilot} ({count}k)', { pilot: nb.killer, count: nb.kills }),
+      text: translate('{pilot} detonated {weapon} at {time}. Targets destroyed: {count}.', { pilot: nb.killer, weapon: wLbl, time: formatClock(nb.timeSec), count: nb.kills }),
       spokenText: isMine
-        ? `Flash, flash, flash! ${focusName} detonated a ${wLbl}, ${nb.kills} targets destroyed.`
-        : `Caution, nuclear detonation by ${nb.killer}, ${nb.kills} units destroyed.`,
+        ? translate('Flash, flash, flash! {pilot} detonated a {weapon}, {count} targets destroyed.', { pilot: focusName, weapon: wLbl, count: nb.kills })
+        : translate('Caution, nuclear detonation by {pilot}, {count} units destroyed.', { pilot: nb.killer, count: nb.kills }),
       priority: isMine ? 98 : 88,
       focusX: nb.x,
       focusZ: nb.z,
@@ -816,7 +833,7 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
     lastKillCueSec = k.timeSec;
     const wLbl = formatWeaponLabel(k.weapon);
     const victim = k.victimName || formatUnitKillerLabel(k.victimModel);
-    const rngStr = k.slantRangeKm && k.slantRangeKm > 1 ? ` from ${k.slantRangeKm.toFixed(1)} km` : '';
+    const rngStr = k.slantRangeKm && k.slantRangeKm > 1 ? ' ' + translate('from {distance} km', { distance: k.slantRangeKm.toFixed(1) }) : '';
     cues.push({
       id: `fkill_${k.id}`,
       tSec: Math.max(0, k.timeSec - 2),
@@ -824,11 +841,11 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
       speaker: 'AWACS SKYEYE',
       tag: 'KILL',
       color: '#34d399',
-      headline: k.category === 'air' ? `SPLASH ONE · ${victim}` : `${k.category.toUpperCase()} KILL · ${victim}`,
-      text: `${focusName} eliminated ${victim} with ${wLbl}${rngStr}.`,
+      headline: k.category === 'air' ? translate('SPLASH ONE · {victim}', { victim }) : translate('{category} KILL · {victim}', { category: k.category.toUpperCase(), victim }),
+      text: translate('{pilot} eliminated {victim} with {weapon}{range}.', { pilot: focusName, victim, weapon: wLbl, range: rngStr }),
       spokenText: k.category === 'air'
-        ? `Splash one! ${focusName} downed ${victim} with ${wLbl}${rngStr}.`
-        : `Good hit on ${victim} with ${wLbl}.`,
+        ? translate('Splash one! {pilot} downed {victim} with {weapon}{range}.', { pilot: focusName, victim, weapon: wLbl, range: rngStr })
+        : translate('Good hit on {victim} with {weapon}.', { victim, weapon: wLbl }),
       priority: k.category === 'air' ? 80 : 72,
       focusX: k.hasVPos ? k.vx : k.hasKPos ? k.kx : undefined,
       focusZ: k.hasVPos ? k.vz : k.hasKPos ? k.kz : undefined,
@@ -867,11 +884,11 @@ export function buildNarratorScript(match: DecodedMatch, bundle?: NEMapBundle): 
       speaker: aiEnemy ? 'AI ANALYST' : 'AWACS SKYEYE',
       tag: 'MVP',
       color: '#e879f9',
-      headline: `HOSTILE MVP WATCH · ${topEnemy.name}`,
+      headline: translate('HOSTILE MVP WATCH · {pilot}', { pilot: topEnemy.name }),
       text: aiEnemy
         ? `${aiEnemy.strategy} Counter: ${aiEnemy.counter}`
-        : `Enemy score leader ${topEnemy.name} (${topEnemy.score} pts · ${topEnemy.playstyle}) running ${topEnemy.crafts?.slice(0, 2).map(formatCraftName).join(', ')} — ${topEnemy.airKills}A / ${topEnemy.groundKills}G.`,
-      spokenText: `Intel update on enemy leader ${topEnemy.name}. ${aiEnemy ? aiEnemy.counter : `Playstyle: ${topEnemy.playstyle}.`}`,
+        : translate('Enemy score leader {pilot} ({score} pts · {style}) running {craft} — {air}A / {ground}G.', { pilot: topEnemy.name, score: topEnemy.score, style: topEnemy.playstyle, craft: topEnemy.crafts?.slice(0, 2).map(formatCraftName).join(', '), air: topEnemy.airKills, ground: topEnemy.groundKills }),
+      spokenText: translate('Intel update on enemy leader {pilot}. {intel}', { pilot: topEnemy.name, intel: aiEnemy ? aiEnemy.counter : translate('Playstyle: {style}.', { style: topEnemy.playstyle }) }),
       priority: 76,
     });
   }

@@ -1,3 +1,4 @@
+import { translate, useLanguage } from '../i18n';
 import React, { useState } from 'react';
 import { Check, Copy, Cpu, Terminal, X } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
@@ -26,7 +27,7 @@ export const McpSetupModal: React.FC = () => {
   const snippets: Record<ClientTab, { file: string; desc: string; code: string }> = {
     antigravity: {
       file: 'C:\\Users\\<you>\\.gemini\\antigravity\\mcp_config.json',
-      desc: 'Add WT-TAC Streamable HTTP MCP endpoint to Antigravity mcp_config.json:',
+      desc: translate('Add WT-TAC Streamable HTTP MCP endpoint to Antigravity mcp_config.json:'),
       code: JSON.stringify(
         {
           mcpServers: {
@@ -40,8 +41,8 @@ export const McpSetupModal: React.FC = () => {
       ),
     },
     claude: {
-      file: 'CLI or project .mcp.json',
-      desc: 'Register with Claude Code CLI or drop into your workspace .mcp.json:',
+      file: translate('CLI or project .mcp.json'),
+      desc: translate('Register with Claude Code CLI or drop into your workspace .mcp.json:'),
       code: `# CLI command:\nclaude mcp add --transport http wt-tac ${mcpUrl}\n\n# Or .mcp.json:\n${JSON.stringify(
         {
           mcpServers: {
@@ -57,7 +58,7 @@ export const McpSetupModal: React.FC = () => {
     },
     codex: {
       file: '~/.codex/config.toml',
-      desc: 'Add WT-TAC MCP server block to OpenAI Codex config.toml:',
+      desc: translate('Add WT-TAC MCP server block to OpenAI Codex config.toml:'),
       code: `[mcp_servers.wt_tac]\nurl = "${mcpUrl}"`,
     },
   };
@@ -93,10 +94,10 @@ export const McpSetupModal: React.FC = () => {
             <Terminal className="w-4 h-4" style={{ color: 'var(--accent)' }} />
             <div>
               <h2 className="text-sm font-bold tracking-wide">
-                WT-TAC MCP Server &amp; Live Agent Telemetry
+                {translate('WT-TAC MCP Server & Live Agent Telemetry')}
               </h2>
               <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Endpoint: <code className="font-mono-tac">{mcpUrl}</code> · Live browser control via WebSocket
+                {translate('Endpoint:')} <code className="font-mono-tac">{mcpUrl}</code> {translate('· Live browser control via WebSocket')}
               </p>
             </div>
           </div>
@@ -160,7 +161,7 @@ export const McpSetupModal: React.FC = () => {
                   }}
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Copied' : 'Copy'}
+                  {copied ? translate('Copied') : translate('Copy')}
                 </button>
               </div>
               <pre className="p-3 text-xs font-mono-tac overflow-x-auto leading-relaxed">
@@ -174,10 +175,10 @@ export const McpSetupModal: React.FC = () => {
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider">
                 <Cpu className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Live MCP Tool Call Log ({mcpLog.length})</span>
+                <span>{translate('Live MCP Tool Call Log (')}{mcpLog.length})</span>
               </div>
               <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                Updates live as AI agents draw overlays, push widgets, or control playback
+                {translate('Updates live as AI agents draw overlays, push widgets, or control playback')}
               </span>
             </div>
 
@@ -187,8 +188,8 @@ export const McpSetupModal: React.FC = () => {
             >
               {mcpLog.length === 0 ? (
                 <div className="p-4 text-xs text-center" style={{ color: 'var(--muted)' }}>
-                  No MCP tool calls recorded in this session yet. Connect an AI client to{' '}
-                  <code className="font-mono-tac">{mcpUrl}</code> to drive WT-TAC live.
+                  {translate('No MCP tool calls recorded in this session yet. Connect an AI client to')}{' '}
+                  <code className="font-mono-tac">{mcpUrl}</code> {translate('to drive WT-TAC live.')}
                 </div>
               ) : (
                 mcpLog.map((ev, idx) => (
@@ -211,7 +212,7 @@ export const McpSetupModal: React.FC = () => {
                       <span className="break-words">{ev.summary}</span>
                     </div>
                     <span className="text-[10px] font-mono-tac shrink-0" style={{ color: 'var(--muted)' }}>
-                      {ev.ts ? new Date(ev.ts > 1e12 ? ev.ts : ev.ts * 1000).toLocaleTimeString() : ''}
+                      {ev.ts ? new Date(ev.ts > 1e12 ? ev.ts : ev.ts * 1000).toLocaleTimeString(useLanguage.getState()) : ''}
                     </span>
                   </div>
                 ))

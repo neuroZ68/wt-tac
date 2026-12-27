@@ -24,6 +24,12 @@
 
 ---
 
+## Interface language
+
+Use the language selector in the top bar to switch between English, 简体中文 (Simplified Chinese), Русский, Español, and Français. WT-TAC starts with the first supported browser language and falls back to English. Your choice is saved in this browser and applies immediately, including during replay playback.
+
+Translations ship with the web interface and work offline. Player names, game data, MCP commands, and text supplied by external agents keep their original language. Automatic browser narration uses a matching voice when available. You can also choose a voice in the narrator settings.
+
 ## Visual Tour
 
 ### 1. High-DPI 2D AWACS Replay Studio & Exact Specific Missile Ballistics

@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import type { LiveObj } from '../types';
 
 export type LiveUnitCategory =
@@ -105,44 +106,44 @@ export function isWarehouseCategory(cat: LiveUnitCategory): boolean {
 
 export function liveUnitDisplayName(obj: LiveObj): { title: string; shortTag: string; group: string; badgeColor: string } {
   const { cat } = classifyLiveObj(obj);
-  const ic = obj.icon || 'Unit';
+  const ic = obj.icon || translate('Unit');
   switch (cat) {
     case 'player':
-      return { title: 'Player Aircraft', shortTag: 'YOU', group: 'air', badgeColor: '#39ff88' };
+      return { title: translate('Player Aircraft'), shortTag: translate('YOU'), group: 'air', badgeColor: '#39ff88' };
     case 'air_fighter':
-      return { title: `Fighter (${ic})`, shortTag: 'FTR', group: 'air', badgeColor: '#ff2e97' };
+      return { title: translate('Fighter ({icon})', { icon: ic }), shortTag: 'FTR', group: 'air', badgeColor: '#ff2e97' };
     case 'air_attacker':
-      return { title: `Attacker (${ic})`, shortTag: 'ATK', group: 'air', badgeColor: '#ff2e97' };
+      return { title: translate('Attacker ({icon})', { icon: ic }), shortTag: 'ATK', group: 'air', badgeColor: '#ff2e97' };
     case 'air_bomber':
-      return { title: `Bomber (${ic})`, shortTag: 'BMB', group: 'air', badgeColor: '#ff2e97' };
+      return { title: translate('Bomber ({icon})', { icon: ic }), shortTag: 'BMB', group: 'air', badgeColor: '#ff2e97' };
     case 'air_heli':
-      return { title: `Helicopter (${ic})`, shortTag: 'HEL', group: 'air', badgeColor: '#ff2e97' };
+      return { title: translate('Helicopter ({icon})', { icon: ic }), shortTag: 'HEL', group: 'air', badgeColor: '#ff2e97' };
     case 'aa':
-      return { title: `AA / SAM Site (${ic})`, shortTag: 'SAM', group: 'aa', badgeColor: '#ef4444' };
+      return { title: translate('AA / SAM Site ({icon})', { icon: ic }), shortTag: 'SAM', group: 'aa', badgeColor: '#ef4444' };
     case 'radar':
-      return { title: `Radar Emitter (${ic})`, shortTag: 'RDR', group: 'radar', badgeColor: '#c084fc' };
+      return { title: translate('Radar Emitter ({icon})', { icon: ic }), shortTag: 'RDR', group: 'radar', badgeColor: '#c084fc' };
     case 'warehouse_fuel':
-      return { title: `Fuel Warehouse (${ic})`, shortTag: 'FUEL', group: 'warehouse', badgeColor: '#fb923c' };
+      return { title: translate('Fuel Warehouse ({icon})', { icon: ic }), shortTag: 'FUEL', group: 'warehouse', badgeColor: '#fb923c' };
     case 'warehouse_ammo':
-      return { title: `Ammo Warehouse (${ic})`, shortTag: 'AMMO', group: 'warehouse', badgeColor: '#facc15' };
+      return { title: translate('Ammo Warehouse ({icon})', { icon: ic }), shortTag: 'AMMO', group: 'warehouse', badgeColor: '#facc15' };
     case 'warehouse_tank':
-      return { title: `Tank Depot (${ic})`, shortTag: 'DEPOT', group: 'warehouse', badgeColor: '#eab308' };
+      return { title: translate('Tank Depot ({icon})', { icon: ic }), shortTag: 'DEPOT', group: 'warehouse', badgeColor: '#eab308' };
     case 'stronghold':
-      return { title: `Stronghold / Base (${ic})`, shortTag: 'STR', group: 'stronghold', badgeColor: '#f43f5e' };
+      return { title: translate('Stronghold / Base ({icon})', { icon: ic }), shortTag: translate('STR'), group: 'stronghold', badgeColor: '#f43f5e' };
     case 'artillery':
-      return { title: `Artillery / MLRS (${ic})`, shortTag: 'ARTY', group: 'armor', badgeColor: '#fb923c' };
+      return { title: translate('Artillery / MLRS ({icon})', { icon: ic }), shortTag: 'ARTY', group: 'armor', badgeColor: '#fb923c' };
     case 'ship_carrier':
-      return { title: `Aircraft Carrier (${ic})`, shortTag: 'CVN', group: 'ship', badgeColor: '#ff2e63' };
+      return { title: translate('Aircraft Carrier ({icon})', { icon: ic }), shortTag: 'CVN', group: 'ship', badgeColor: '#ff2e63' };
     case 'ship_warship':
-      return { title: ic.toLowerCase().includes('missile') ? `Missile Destroyer (${ic})` : `Warship (${ic})`, shortTag: ic.toLowerCase().includes('missile') ? 'DDG' : 'SHIP', group: 'ship', badgeColor: '#ff3b6b' };
+      return { title: ic.toLowerCase().includes('missile') ? translate('Missile Destroyer ({icon})', { icon: ic }) : translate('Warship ({icon})', { icon: ic }), shortTag: ic.toLowerCase().includes('missile') ? 'DDG' : translate('SHIP'), group: 'ship', badgeColor: '#ff3b6b' };
     case 'armor':
-      return { title: `Armor (${ic})`, shortTag: 'ARM', group: 'armor', badgeColor: '#ea580c' };
+      return { title: translate('Armor ({icon})', { icon: ic }), shortTag: translate('ARM'), group: 'armor', badgeColor: '#ea580c' };
     case 'wheeled':
-      return { title: `Wheeled / Convoy (${ic})`, shortTag: 'TRK', group: 'armor', badgeColor: '#d97706' };
+      return { title: translate('Wheeled / Convoy ({icon})', { icon: ic }), shortTag: 'TRK', group: 'armor', badgeColor: '#d97706' };
     case 'airfield':
-      return { title: 'Airfield', shortTag: 'AF', group: 'airfield', badgeColor: '#22d3ee' };
+      return { title: translate('Airfield'), shortTag: 'AF', group: 'airfield', badgeColor: '#22d3ee' };
     case 'spi':
-      return { title: 'Target Point (SPI)', shortTag: 'SPI', group: 'spi', badgeColor: '#34d399' };
+      return { title: translate('Target Point (SPI)'), shortTag: 'SPI', group: 'spi', badgeColor: '#34d399' };
     default:
       return { title: ic, shortTag: ic.slice(0, 4).toUpperCase(), group: 'other', badgeColor: '#94a3b8' };
   }

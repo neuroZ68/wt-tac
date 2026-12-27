@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import type { CustomLayer, MapShape } from '../types';
 import { kmToPx, worldToScreen, type MapViewport } from './tactical';
 
@@ -136,7 +137,7 @@ export function renderCustomLayers(
             y: sy,
             r: Math.min(rPx, 28),
             title: shape.label || layer.name,
-            subtitle: `Agent Layer: ${layer.name}`,
+            subtitle: translate('Agent Layer: {name}', { name: layer.name }),
             body: shape.tooltip,
             shape,
             timestampSec: shape.timestampSec,
@@ -171,7 +172,7 @@ export function renderCustomLayers(
           x: sx,
           y: sy,
           r: Math.min(24, Math.max(10, rPx)),
-          title: shape.label || 'Zone',
+          title: shape.label || translate('Zone'),
           subtitle: `${layer.name} · R=${(shape.radiusKm ?? 0).toFixed(1)} km`,
           body: shape.tooltip,
           shape,
@@ -215,7 +216,7 @@ export function renderCustomLayers(
           x: sx,
           y: sy,
           r: 14,
-          title: shape.label || 'Sector',
+          title: shape.label || translate('Sector'),
           subtitle: `${layer.name} · HDG ${Math.round(hdg)}° ±${Math.round(spread / 2)}°`,
           body: shape.tooltip,
           shape,
@@ -250,7 +251,7 @@ export function renderCustomLayers(
           x: sx,
           y: sy,
           r: 13,
-          title: shape.label || 'Marker',
+          title: shape.label || translate('Marker'),
           subtitle: `${layer.name} (${shape.x.toFixed(1)}, ${shape.z.toFixed(1)} km)`,
           body: shape.tooltip,
           shape,
@@ -317,8 +318,8 @@ export function renderCustomLayers(
             x: mid[0],
             y: mid[1],
             r: 14,
-            title: shape.label || (shape.kind === 'polygon' ? 'Polygon' : 'Vector Path'),
-            subtitle: `Agent Layer: ${layer.name}`,
+            title: shape.label || (shape.kind === 'polygon' ? translate('Polygon') : translate('Vector Path')),
+            subtitle: translate('Agent Layer: {name}', { name: layer.name }),
             body: shape.tooltip,
             shape,
             timestampSec: shape.timestampSec,

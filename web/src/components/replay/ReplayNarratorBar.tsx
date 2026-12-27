@@ -1,3 +1,4 @@
+import { translate } from '../../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -116,12 +117,12 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
   };
 
   const handleTestVoice = async () => {
-    setTestStatus('Testing voice...');
+    setTestStatus(translate('Testing voice...'));
     const res = await replayTTS.speak(
-      'AWACS Skyeye online. Tactical debrief voice link verified.',
+      translate('AWACS Skyeye online. Tactical debrief voice link verified.'),
       cfg,
     );
-    setTestStatus(res.ok ? 'Voice verified ✓' : `Error: ${res.error || 'failed'}`);
+    setTestStatus(res.ok ? translate('Voice verified ✓') : translate('Error: {error}', { error: res.error || translate('failed') }));
   };
 
   if (cues.length === 0) return null;
@@ -134,7 +135,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
         style={{ backgroundColor: 'rgba(6, 14, 26, 0.9)', borderColor: 'rgba(56,189,248,0.45)', color: '#7dd3fc' }}
       >
         <Radio className="w-3.5 h-3.5 text-emerald-400" />
-        <span>AWACS Narrator ({activeIndex + 1}/{cues.length})</span>
+        <span>{translate('AWACS Narrator (')}{activeIndex + 1}/{cues.length})</span>
       </button>
     );
   }
@@ -154,18 +155,18 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <span className="flex items-center gap-1 font-extrabold tracking-wider uppercase" style={{ color: activeCue?.color || '#38bdf8' }}>
               <Radio className={`w-3.5 h-3.5 ${speaking ? 'animate-pulse text-emerald-400' : ''}`} />
-              &lt;&lt; {activeCue?.speaker || 'AWACS SKYEYE'} &gt;&gt;
+              &lt;&lt; {activeCue?.speaker === 'AI ANALYST' ? translate('AI ANALYST') : 'AWACS SKYEYE'} &gt;&gt;
             </span>
             {activeCue && (
               <span
                 className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase"
                 style={{ backgroundColor: `${activeCue.color}24`, color: activeCue.color }}
               >
-                {activeCue.tag}
+                {activeCue.tag === 'MVP' ? 'MVP' : translate(activeCue.tag)}
               </span>
             )}
             {speaking && (
-              <span className="flex items-end gap-0.5 h-3" title="TTS Speaking">
+              <span className="flex items-end gap-0.5 h-3" title={translate('TTS Speaking')}>
                 <span className="w-0.5 h-1.5 bg-emerald-400 animate-bounce" />
                 <span className="w-0.5 h-3 bg-emerald-400 animate-pulse" />
                 <span className="w-0.5 h-2 bg-emerald-400 animate-bounce" />
@@ -181,7 +182,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
               onClick={() => handleStep(-1)}
               disabled={activeIndex <= 0}
               className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer text-slate-300"
-              title="Previous Narration Cue"
+              title={translate('Previous Narration Cue')}
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -189,7 +190,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
               onClick={() => handleStep(1)}
               disabled={activeIndex >= cues.length - 1}
               className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer text-slate-300"
-              title="Next Narration Cue"
+              title={translate('Next Narration Cue')}
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -208,10 +209,10 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
                 borderColor: cfg.enabled ? '#34d399' : 'var(--border)',
                 color: cfg.enabled ? '#6ee7b7' : '#94a3b8',
               }}
-              title="Toggle Live TTS Voice Narration"
+              title={translate('Toggle Live TTS Voice Narration')}
             >
               {cfg.enabled ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
-              <span>{cfg.enabled ? 'TTS ON' : 'TTS'}</span>
+              <span>{cfg.enabled ? translate('TTS ON') : translate('TTS')}</span>
             </button>
             <button
               onClick={() => setSettingsOpen((o) => !o)}
@@ -221,14 +222,14 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
                 borderColor: settingsOpen ? 'var(--accent)' : 'var(--border)',
                 color: settingsOpen ? 'var(--accent)' : '#94a3b8',
               }}
-              title="Plug-in TTS Settings (Browser / OpenAI / ElevenLabs / Local Kokoro-Piper)"
+              title={translate('Plug-in TTS Settings (Browser / OpenAI / ElevenLabs / Local Kokoro-Piper)')}
             >
               <Settings2 className="w-3 h-3" />
             </button>
             <button
               onClick={() => setMinimized(true)}
               className="p-0.5 rounded hover:bg-white/10 cursor-pointer text-slate-400"
-              title="Minimize AWACS Radio Bar"
+              title={translate('Minimize AWACS Radio Bar')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -239,7 +240,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
           <button
             onClick={() => onJumpToCue(activeCue)}
             className="w-full text-left cursor-pointer group"
-            title="Click to jump camera to this event"
+            title={translate('Click to jump camera to this event')}
           >
             <div className="text-xs font-extrabold text-slate-100 group-hover:text-cyan-300 transition">
               {activeCue.headline}
@@ -258,7 +259,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
           style={{ backgroundColor: 'rgba(6, 14, 26, 0.97)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
           <div className="flex items-center justify-between font-bold text-xs text-cyan-300">
-            <span>Narrator TTS Plug-In Engine</span>
+            <span>{translate('Narrator TTS Plug-In Engine')}</span>
             <button onClick={() => setSettingsOpen(false)} className="cursor-pointer text-slate-400 hover:text-white">
               <X className="w-3.5 h-3.5" />
             </button>
@@ -266,10 +267,10 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
 
           <div className="grid grid-cols-4 gap-1 text-[9px] font-mono-tac">
             {([
-              { id: 'browser', l: 'Browser' },
+              { id: 'browser', l: translate('Browser') },
               { id: 'openai', l: 'OpenAI' },
               { id: 'elevenlabs', l: '11Labs' },
-              { id: 'webhook', l: 'Custom' },
+              { id: 'webhook', l: translate('Custom') },
             ] as { id: TTSProvider; l: string }[]).map((p) => (
               <button
                 key={p.id}
@@ -288,13 +289,13 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
 
           {cfg.provider === 'browser' ? (
             <div className="space-y-1.5">
-              <label className="block text-[10px] text-slate-400">System Voice (Zero-Config Built-In)</label>
+              <label className="block text-[10px] text-slate-400">{translate('System Voice (Zero-Config Built-In)')}</label>
               <select
                 value={cfg.browserVoiceURI}
                 onChange={(e) => updateCfg({ browserVoiceURI: e.target.value })}
                 className="w-full px-2 py-1 rounded border text-[10px] bg-slate-900 border-slate-700 text-slate-100"
               >
-                <option value="">Auto (Best English Voice)</option>
+                <option value="">{translate('Auto (Best English Voice)')}</option>
                 {voices.map((v) => (
                   <option key={v.voiceURI} value={v.voiceURI}>
                     {v.name} ({v.lang})
@@ -307,10 +308,10 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
               <div>
                 <label className="text-slate-400 block">
                   {cfg.provider === 'openai'
-                    ? 'Endpoint (OpenAI / Kokoro-FastAPI / Piper / AllTalk)'
+                    ? translate('Endpoint (OpenAI / Kokoro-FastAPI / Piper / AllTalk)')
                     : cfg.provider === 'elevenlabs'
-                      ? 'Endpoint (blank = api.elevenlabs.io)'
-                      : 'Custom POST Webhook URL (returns audio)'}
+                      ? translate('Endpoint (blank = api.elevenlabs.io)')
+                      : translate('Custom POST Webhook URL (returns audio)')}
                 </label>
                 <input
                   type="text"
@@ -328,7 +329,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label className="text-slate-400 block">Model</label>
+                  <label className="text-slate-400 block">{translate('Model')}</label>
                   <input
                     type="text"
                     value={cfg.model}
@@ -338,7 +339,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-slate-400 block">Voice / ID</label>
+                  <label className="text-slate-400 block">{translate('Voice / ID')}</label>
                   <input
                     type="text"
                     value={cfg.voice}
@@ -349,12 +350,12 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
                 </div>
               </div>
               <div>
-                <label className="text-slate-400 block">API Key (optional for local Kokoro/Piper)</label>
+                <label className="text-slate-400 block">{translate('API Key (optional for local Kokoro/Piper)')}</label>
                 <input
                   type="password"
                   value={cfg.apiKey}
                   onChange={(e) => updateCfg({ apiKey: e.target.value })}
-                  placeholder="sk-... or xi-api-key"
+                  placeholder={translate('sk-... or xi-api-key')}
                   className="w-full px-2 py-1 rounded border bg-slate-900 border-slate-700 text-slate-100 font-mono-tac text-[10px]"
                 />
               </div>
@@ -364,7 +365,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
           <div className="grid grid-cols-2 gap-2 text-[10px]">
             <div>
               <div className="flex justify-between text-slate-400">
-                <span>Speed</span>
+                <span>{translate('Speed')}</span>
                 <span className="font-mono-tac">{cfg.rate.toFixed(2)}×</span>
               </div>
               <input
@@ -379,7 +380,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
             </div>
             <div>
               <div className="flex justify-between text-slate-400">
-                <span>Volume</span>
+                <span>{translate('Volume')}</span>
                 <span className="font-mono-tac">{Math.round(cfg.volume * 100)}%</span>
               </div>
               <input
@@ -400,7 +401,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
               onClick={() => void handleTestVoice()}
               className="px-2.5 py-1 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold text-[10px] cursor-pointer hover:brightness-115 shrink-0"
             >
-              Test Voice
+              {translate('Test Voice')}
             </button>
           </div>
         </div>

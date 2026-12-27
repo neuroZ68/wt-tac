@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import type { FlightTrack, KillEvent } from '../types';
 import { worldToScreen, type MapViewport } from './tactical';
 
@@ -764,7 +765,7 @@ export function computeScaleBar(spanKm: number, w: number, h: number, zoom: numb
 }
 
 export function formatCraftName(raw?: string): string {
-  if (!raw) return 'Unknown';
+  if (!raw) return translate('Unknown');
   const low = raw.toLowerCase();
   if (low.includes('f_16a_block_15_adf_killstreak')) return 'F-16A ADF (Nuke)';
   if (low.includes('f_15c_golden_eagle')) return 'F-15C Golden Eagle';

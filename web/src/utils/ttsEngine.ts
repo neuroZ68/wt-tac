@@ -1,3 +1,4 @@
+import { translate, useLanguage } from '../i18n';
 export type TTSProvider = 'browser' | 'openai' | 'elevenlabs' | 'webhook';
 
 export interface TTSConfig {
@@ -104,7 +105,7 @@ class ReplayTTSEngine {
 
   private speakBrowser(text: string, cfg: TTSConfig): Promise<{ ok: boolean; error?: string }> {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return Promise.resolve({ ok: false, error: 'Browser SpeechSynthesis is unavailable.' });
+      return Promise.resolve({ ok: false, error: translate('Browser SpeechSynthesis is unavailable.') });
     }
     return new Promise((resolve) => {
       try {
@@ -116,8 +117,11 @@ class ReplayTTSEngine {
           const match = voices.find((v) => v.voiceURI === cfg.browserVoiceURI);
           if (match) utt.voice = match;
         } else {
-          const eng = voices.find((v) => /^en/i.test(v.lang) && /natural|david|mark|aria|guy|google/i.test(v.name)) || voices.find((v) => /^en/i.test(v.lang));
-          if (eng) utt.voice = eng;
+          const language = useLanguage.getState();
+          utt.lang = language;
+          const matching = voices.filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === language.split('-')[0]);
+          const preferred = matching.find((v) => /natural|david|mark|aria|guy|google/i.test(v.name)) ?? matching[0];
+          if (preferred) utt.voice = preferred;
         }
         utt.onstart = () => this.notifySpeaking(true);
         utt.onend = () => {
@@ -129,7 +133,7 @@ class ReplayTTSEngine {
           if (ev.error === 'interrupted' || ev.error === 'canceled') {
             resolve({ ok: true });
           } else {
-            resolve({ ok: false, error: `Browser TTS error: ${ev.error}` });
+            resolve({ ok: false, error: translate('Browser TTS error: {error}', { error: ev.error }) });
           }
         };
         window.speechSynthesis.speak(utt);
@@ -176,7 +180,7 @@ class ReplayTTSEngine {
       this.audioEl = audio;
       await new Promise<void>((resolve, reject) => {
         audio.onended = () => resolve();
-        audio.onerror = () => reject(new Error('Audio playback failed'));
+        audio.onerror = () => reject(new Error(translate('Audio playback failed')));
         audio.play().catch(reject);
       });
       this.notifySpeaking(false);

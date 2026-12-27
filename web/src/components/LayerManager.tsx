@@ -1,9 +1,10 @@
+import { translate, type Message } from '../i18n';
 import React from 'react';
 import { Eye, EyeOff, Layers, Radio, Sparkles, Trash2 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
 import type { LayerToggles } from '../types';
 
-const BUILTIN_LAYERS: { key: keyof LayerToggles; label: string; badge?: string }[] = [
+const BUILTIN_LAYERS: { key: keyof LayerToggles; label: Message; badge?: string }[] = [
   { key: 'wtImg', label: '4K Base Map' },
   { key: 'topo', label: '4K Topo Contours' },
   { key: 'roads', label: 'Vector Road Network' },
@@ -46,18 +47,18 @@ export const LayerManager: React.FC = () => {
               onChange={() => toggleLayer('los')}
               className="accent-cyan-400"
             />
-            <span>Terrain-Masked Threat LOS</span>
+            <span>{translate('Terrain-Masked Threat LOS')}</span>
           </label>
           {loadingLos && (
             <span className="text-[10px] font-mono-tac" style={{ color: 'var(--accent)' }}>
-              COMPUTING...
+              {translate('COMPUTING...')}
             </span>
           )}
         </div>
 
         <div>
           <div className="flex justify-between text-[11px] mb-1" style={{ color: 'var(--muted)' }}>
-            <span>Flight Altitude</span>
+            <span>{translate('Flight Altitude')}</span>
             <span className="font-mono-tac font-bold" style={{ color: 'var(--text)' }}>
               {Math.round(layers.losAltM)} m
             </span>
@@ -72,15 +73,15 @@ export const LayerManager: React.FC = () => {
             className="w-full accent-cyan-400 cursor-pointer"
           />
           <div className="flex justify-between text-[10px] mt-1" style={{ color: 'var(--muted)' }}>
-            <span>100m NOE</span>
-            <span>1.5km Pop-Up</span>
-            <span>9km Stand-Off</span>
+            <span>{translate('100m NOE')}</span>
+            <span>{translate('1.5km Pop-Up')}</span>
+            <span>{translate('9km Stand-Off')}</span>
           </div>
         </div>
 
         <div>
           <div className="flex justify-between text-[11px] mb-1" style={{ color: 'var(--muted)' }}>
-            <span>Topo Contour Opacity</span>
+            <span>{translate('Topo Contour Opacity')}</span>
             <span className="font-mono-tac font-bold" style={{ color: 'var(--text)' }}>
               {Math.round(layers.topoAlpha * 100)}%
             </span>
@@ -105,7 +106,7 @@ export const LayerManager: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px]">
             <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-            <span>Agent Overlays ({agentLayers.length})</span>
+            <span>{translate('Agent Overlays (')}{agentLayers.length})</span>
           </div>
           <div className="flex items-center gap-2">
             {agentLayers.length > 0 && (
@@ -113,18 +114,18 @@ export const LayerManager: React.FC = () => {
                 onClick={() => clearAllCustomLayers()}
                 className="text-[10px] text-rose-400 hover:underline cursor-pointer font-semibold"
               >
-                Clear All
+                {translate('Clear All')}
               </button>
             )}
             <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
-              MCP Live
+              {translate('MCP Live')}
             </span>
           </div>
         </div>
 
         {agentLayers.length === 0 ? (
           <div className="py-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-            No active MCP agent layers. Agents can push vectors, heatmaps, or cones via{' '}
+            {translate('No active MCP agent layers. Agents can push vectors, heatmaps, or cones via')}{' '}
             <code className="font-mono-tac">map_upsert_layer</code>.
           </div>
         ) : (
@@ -150,11 +151,11 @@ export const LayerManager: React.FC = () => {
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
-                      {l.shapes?.length ?? 0} shp
+                      {l.shapes?.length ?? 0} {translate('shp')}
                     </span>
                     <button
                       onClick={() => removeCustomLayer(l.id)}
-                      title="Delete Agent Layer"
+                      title={translate('Delete Agent Layer')}
                       className="p-1 rounded hover:text-red-400 cursor-pointer"
                       style={{ color: 'var(--muted)' }}
                     >
@@ -164,7 +165,7 @@ export const LayerManager: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] w-12" style={{ color: 'var(--muted)' }}>
-                    Opacity
+                    {translate('Opacity')}
                   </span>
                   <input
                     type="range"
@@ -192,14 +193,14 @@ export const LayerManager: React.FC = () => {
       >
         <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px] mb-2">
           <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          <span>Built-In Tactical Layers</span>
+          <span>{translate('Built-In Tactical Layers')}</span>
         </div>
         {BUILTIN_LAYERS.map((item) => (
           <label
             key={item.key}
             className="flex items-center justify-between py-1 px-1.5 rounded hover:bg-white/5 cursor-pointer"
           >
-            <span>{item.label}</span>
+            <span>{translate(item.label)}</span>
             <input
               type="checkbox"
               checked={Boolean(layers[item.key])}
@@ -218,7 +219,7 @@ export const LayerManager: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px]">
             <Radio className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Live 8111 Symbology</span>
+            <span>{translate('Live 8111 Symbology')}</span>
           </div>
           <span className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
             MCP
@@ -226,7 +227,7 @@ export const LayerManager: React.FC = () => {
         </div>
 
         <label className="flex items-center justify-between py-0.5 px-1 rounded hover:bg-white/5 cursor-pointer">
-          <span>Auto-Sync Map / Mirror / Team</span>
+          <span>{translate('Auto-Sync Map / Mirror / Team')}</span>
           <input
             type="checkbox"
             checked={layers.liveAutoSync !== false}
@@ -236,7 +237,7 @@ export const LayerManager: React.FC = () => {
         </label>
 
         <label className="flex items-center justify-between py-0.5 px-1 rounded hover:bg-white/5 cursor-pointer">
-          <span>Follow Ownship Camera (F)</span>
+          <span>{translate('Follow Ownship Camera (F)')}</span>
           <input
             type="checkbox"
             checked={Boolean(layers.liveFollowPlayer)}
@@ -246,7 +247,7 @@ export const LayerManager: React.FC = () => {
         </label>
 
         <label className="flex items-center justify-between py-0.5 px-1 rounded hover:bg-white/5 cursor-pointer">
-          <span>Ownship 10 / 20 / 40 km Rings</span>
+          <span>{translate('Ownship 10 / 20 / 40 km Rings')}</span>
           <input
             type="checkbox"
             checked={layers.liveOwnshipRings !== false}
@@ -256,7 +257,7 @@ export const LayerManager: React.FC = () => {
         </label>
 
         <label className="flex items-center justify-between py-0.5 px-1 rounded hover:bg-white/5 cursor-pointer">
-          <span>Aircraft Movement Vectors</span>
+          <span>{translate('Aircraft Movement Vectors')}</span>
           <input
             type="checkbox"
             checked={layers.liveShowVectors !== false}
@@ -267,7 +268,7 @@ export const LayerManager: React.FC = () => {
 
         <div>
           <div className="flex justify-between text-[11px] mb-1" style={{ color: 'var(--muted)' }}>
-            <span>Vector Length</span>
+            <span>{translate('Vector Length')}</span>
             <span className="font-mono-tac font-bold" style={{ color: 'var(--text)' }}>
               {Math.round(layers.liveVectorLenPx ?? 38)} px
             </span>
@@ -285,16 +286,16 @@ export const LayerManager: React.FC = () => {
 
         <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
           <div className="text-[10px] uppercase tracking-wider font-bold" style={{ color: 'var(--muted)' }}>
-            Live Target Categories
+            {translate('Live Target Categories')}
           </div>
           {(
             [
-              { key: 'liveShowAA', label: 'AA / SAM Sites & Radars', val: layers.liveShowAA !== false },
-              { key: 'liveShowWarehouses', label: 'Warehouses (Fuel / Ammo / Tank)', val: layers.liveShowWarehouses !== false },
-              { key: 'liveShowStrongholds', label: 'Strongholds & Bomb Bases', val: layers.liveShowStrongholds !== false },
-              { key: 'liveShowShips', label: 'Warships & Carriers', val: layers.liveShowShips !== false },
-              { key: 'liveShowArmor', label: 'Armor, Artillery & Convoys', val: layers.liveShowArmor !== false },
-              { key: 'liveShowFriendlyGround', label: 'Show Friendly Ground Units', val: Boolean(layers.liveShowFriendlyGround) },
+              { key: 'liveShowAA', label: translate('AA / SAM Sites & Radars'), val: layers.liveShowAA !== false },
+              { key: 'liveShowWarehouses', label: translate('Warehouses (Fuel / Ammo / Tank)'), val: layers.liveShowWarehouses !== false },
+              { key: 'liveShowStrongholds', label: translate('Strongholds & Bomb Bases'), val: layers.liveShowStrongholds !== false },
+              { key: 'liveShowShips', label: translate('Warships & Carriers'), val: layers.liveShowShips !== false },
+              { key: 'liveShowArmor', label: translate('Armor, Artillery & Convoys'), val: layers.liveShowArmor !== false },
+              { key: 'liveShowFriendlyGround', label: translate('Show Friendly Ground Units'), val: Boolean(layers.liveShowFriendlyGround) },
             ] as const
           ).map((item) => (
             <label key={item.key} className="flex items-center justify-between py-0.5 px-1 rounded hover:bg-white/5 cursor-pointer">
@@ -311,7 +312,7 @@ export const LayerManager: React.FC = () => {
 
         <div className="space-y-1">
           <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-            Enemy Aircraft Shape
+            {translate('Enemy Aircraft Shape')}
           </div>
           <div className="grid grid-cols-4 gap-1">
             {(['jet', 'chevron', 'triangle', 'diamond'] as const).map((shape) => {
@@ -336,7 +337,7 @@ export const LayerManager: React.FC = () => {
 
         <div className="space-y-1">
           <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-            Enemy Aircraft Color
+            {translate('Enemy Aircraft Color')}
           </div>
           <div className="flex items-center gap-2">
             {['#ff2e97', '#f43f5e', '#facc15', '#e879f9'].map((hex) => {
