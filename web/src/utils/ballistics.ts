@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import type {
   DecodedMatch,
   FlightTrack,
@@ -5,7 +6,7 @@ import type {
   NEMapBundle,
   OrdnanceEvent,
 } from '../types';
-import { formatUnitKillerLabel, formatWeaponLabel } from './replayAnalytics';
+import { formatUnitKillerLabel, canonicalWeaponLabel, localizedWeaponLabel } from './replayAnalytics';
 import { sampleTrackAtTime } from './tactical';
 
 export type MunitionClass = 'arh' | 'ir' | 'sam' | 'agm' | 'bomb' | 'nuke';
@@ -88,8 +89,8 @@ export const MUNITION_CLASS_META: Record<MunitionClass, { label: string; short: 
   ir: { label: 'IR AAM', short: 'IR', color: '#fb7185' },
   sam: { label: 'SAM / AA', short: 'SAM', color: '#ff4d4f' },
   agm: { label: 'AGM / JSOW', short: 'AGM', color: '#22d3ee' },
-  bomb: { label: 'Guided / Bomb', short: 'BOMB', color: '#c084fc' },
-  nuke: { label: 'Tactical Nuke', short: 'NUKE', color: '#facc15' },
+  bomb: { get label() { return translate('Guided / Bomb'); }, get short() { return translate('BOMB'); }, color: '#c084fc' },
+  nuke: { get label() { return translate('Tactical Nuke'); }, get short() { return translate('NUKE'); }, color: '#facc15' },
 };
 
 export function classifyMunition(weapon: string, category?: string, ordKind?: string): MunitionClass {
@@ -638,11 +639,11 @@ export function buildBallisticTrajectories(
     );
 
     const col = munitionColor(mClass, killedFocus, firedByTeam === focusTeam);
-    const killWLabel = formatWeaponLabel(k.weapon || k.killerModel);
+    const killWLabel = canonicalWeaponLabel(k.weapon || k.killerModel);
     trajectories.push({
       id: `kill_${k.id}`,
       weapon: k.weapon || k.killerModel,
-      weaponLabel: killWLabel,
+      weaponLabel: localizedWeaponLabel(killWLabel),
       weaponKey: normalizeWeaponKey(killWLabel),
       mClass,
       launchSec,
@@ -682,7 +683,7 @@ export function buildBallisticTrajectories(
       killerModel: d.killer,
       weapon: d.weapon,
       victimId: focusPlayerId ?? 0,
-      victimName: match.review?.playerName || 'Player',
+      victimName: match.review?.playerName || translate('Player'),
       victimTeam: focusTeam,
       victimModel: '',
       vx: d.x,
@@ -704,11 +705,11 @@ export function buildBallisticTrajectories(
       d.timeSec,
       'sam',
     );
-    const deathWLabel = formatWeaponLabel(d.weapon || d.killer);
+    const deathWLabel = canonicalWeaponLabel(d.weapon || d.killer);
     trajectories.push({
       id: `death_sam_${idx}_${Math.round(d.timeSec)}`,
       weapon: d.weapon || d.killer,
-      weaponLabel: deathWLabel,
+      weaponLabel: localizedWeaponLabel(deathWLabel),
       weaponKey: normalizeWeaponKey(deathWLabel),
       mClass: 'sam',
       launchSec,
@@ -722,7 +723,7 @@ export function buildBallisticTrajectories(
       firedByTeam: focusTeam === 1 ? 2 : 1,
       killerName: resolved.sourceLabel ? `${resolved.sourceLabel} (${formatUnitKillerLabel(d.killer)})` : formatUnitKillerLabel(d.killer),
       victimId: focusPlayerId,
-      victimName: match.review?.playerName || 'Player',
+      victimName: match.review?.playerName || translate('Player'),
       category: 'air',
       slantRangeKm: Math.hypot(distKm, (d.altM - resolved.y) / 1000),
       maxAltM,
@@ -766,11 +767,11 @@ export function buildBallisticTrajectories(
       releasePos.hdgDeg,
     );
     const firedByFocus = nb.killer === match.review?.playerName;
-    const nukeWLabel = formatWeaponLabel(nb.weapon);
+    const nukeWLabel = canonicalWeaponLabel(nb.weapon);
     trajectories.push({
       id: `nuke_arc_${idx}_${Math.round(nb.timeSec)}`,
       weapon: nb.weapon,
-      weaponLabel: nukeWLabel,
+      weaponLabel: localizedWeaponLabel(nukeWLabel),
       weaponKey: normalizeWeaponKey(nukeWLabel),
       mClass: 'nuke',
       launchSec,
@@ -783,7 +784,7 @@ export function buildBallisticTrajectories(
       firedByFocus,
       firedByTeam: nb.team,
       killerName: nb.killer,
-      victimName: `${nb.kills} targets destroyed`,
+      victimName: translate('{count} targets destroyed', { count: nb.kills }),
       category: 'nuke',
       slantRangeKm: Math.max(1, distKm),
       maxAltM,
@@ -879,7 +880,7 @@ export function buildBallisticTrajectories(
 
     const slantKm = Math.hypot(endX - o.x, endZ - o.z, (endY - o.altM) / 1000);
     const ordWLabel = o.estWeapon
-      ? formatWeaponLabel(o.estWeapon)
+      ? canonicalWeaponLabel(o.estWeapon)
       : mClass === 'arh'
         ? 'BVR AAM'
         : mClass === 'bomb'
@@ -888,7 +889,7 @@ export function buildBallisticTrajectories(
     trajectories.push({
       id: `ord_${o.id}`,
       weapon: o.estWeapon || o.kind,
-      weaponLabel: ordWLabel,
+      weaponLabel: localizedWeaponLabel(ordWLabel),
       weaponKey: normalizeWeaponKey(ordWLabel),
       mClass,
       launchSec: o.timeSec,

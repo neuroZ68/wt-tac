@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import React from 'react';
 import {
   Check,
@@ -103,20 +104,20 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
   const statusPill = (() => {
     if (target.kind === 'sam') {
       const st = samStatus?.status;
-      if (st === 'hot') return { lbl: `HOT ☠${samStatus?.kills ?? 0}`, col: '#fecaca', bg: 'rgba(239,68,68,0.28)', bdr: '#ef4444' };
-      if (st === 'degraded') return { lbl: `DMG ${samStatus?.radarsKilled ?? 0}/${samStatus?.radarsTotal ?? 1}R`, col: '#fde68a', bg: 'rgba(245,158,11,0.22)', bdr: '#f59e0b' };
-      if (st === 'alive') return { lbl: 'LIVE', col: '#a7f3d0', bg: 'rgba(16,185,129,0.2)', bdr: '#10b981' };
+      if (st === 'hot') return { lbl: `${translate('HOT')} ☠${samStatus?.kills ?? 0}`, col: '#fecaca', bg: 'rgba(239,68,68,0.28)', bdr: '#ef4444' };
+      if (st === 'degraded') return { lbl: `${translate('DMG')} ${samStatus?.radarsKilled ?? 0}/${samStatus?.radarsTotal ?? 1}R`, col: '#fde68a', bg: 'rgba(245,158,11,0.22)', bdr: '#f59e0b' };
+      if (st === 'alive') return { lbl: translate('LIVE'), col: '#a7f3d0', bg: 'rgba(16,185,129,0.2)', bdr: '#10b981' };
       if (st === 'dead') {
         return samStatus?.coverHot
-          ? { lbl: 'DEAD · SHORAD HOT', col: '#fed7aa', bg: 'rgba(249,115,22,0.22)', bdr: '#f97316' }
-          : { lbl: 'DEAD', col: '#cbd5e1', bg: 'rgba(71,85,105,0.35)', bdr: '#64748b' };
+          ? { lbl: `${translate('DEAD')} · SHORAD ${translate('HOT')}`, col: '#fed7aa', bg: 'rgba(249,115,22,0.22)', bdr: '#f97316' }
+          : { lbl: translate('DEAD'), col: '#cbd5e1', bg: 'rgba(71,85,105,0.35)', bdr: '#64748b' };
       }
-      return { lbl: 'UNCONF', col: '#94a3b8', bg: 'rgba(15,23,42,0.75)', bdr: 'rgba(100,116,139,0.45)' };
+      return { lbl: translate('UNCONF'), col: '#94a3b8', bg: 'rgba(15,23,42,0.75)', bdr: 'rgba(100,116,139,0.45)' };
     }
     if (target.kind === 'aew') {
       const st = aewStatus?.status;
-      if (st === 'dead') return { lbl: 'AEW DEAD', col: '#cbd5e1', bg: 'rgba(71,85,105,0.35)', bdr: '#64748b' };
-      if (st === 'alive') return { lbl: 'AEW LIVE', col: '#e9d5ff', bg: 'rgba(192,132,252,0.22)', bdr: '#c084fc' };
+      if (st === 'dead') return { lbl: `AEW ${translate('DEAD')}`, col: '#cbd5e1', bg: 'rgba(71,85,105,0.35)', bdr: '#64748b' };
+      if (st === 'alive') return { lbl: `AEW ${translate('LIVE')}`, col: '#e9d5ff', bg: 'rgba(192,132,252,0.22)', bdr: '#c084fc' };
       return { lbl: 'AEW RADAR', col: '#e9d5ff', bg: 'rgba(192,132,252,0.16)', bdr: '#a855f7' };
     }
     return {
@@ -142,15 +143,15 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
       ? activeSub.isRadar
         ? target.kind === 'airfield'
           ? 'SHORAD'
-          : 'TELs'
+          : translate('Continue to TELs')
         : nextUndoneOther
           ? `Next → ${nextUndoneOther.shortLabel} (Space)`
-          : 'Next Unit'
+          : translate('Tasked → Next Unit')
       : remainingRadars.length > 0
         ? `Next → ${remainingRadars[0].shortLabel} (Space)`
         : nextUndoneOther
           ? `Next → ${nextUndoneOther.shortLabel} (Space)`
-          : `${activeSub.shortLabel} Done (Space)`;
+          : translate('Mark {unit} Done (Space)', { unit: activeSub.shortLabel });
 
   return (
     <div
@@ -206,7 +207,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           )}
           {spiPos?.isSim && (
             <span className="px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-bold bg-violet-500/25 border border-violet-400/60 text-violet-200 shrink-0">
-              SIM
+              {translate('SIM MODE')}
             </span>
           )}
         </div>
@@ -224,7 +225,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
                   });
                 }
               }}
-              title="Toggle offline click-to-place Simulated POI rehearsal mode"
+              title={translate('Toggle offline click-to-place Simulated POI rehearsal mode')}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[30px] rounded border font-bold cursor-pointer hover:brightness-110"
               style={{
                 backgroundColor: poiGuide.simSpi !== undefined ? 'rgba(139,92,246,0.28)' : 'rgba(15,23,42,0.85)',
@@ -233,12 +234,12 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
               }}
             >
               <MousePointerClick className="w-3 h-3" />
-              <span>{poiGuide.simSpi !== undefined ? 'Exit Sim' : 'Sim POI'}</span>
+              <span>{poiGuide.simSpi !== undefined ? translate('Exit Sim') : translate('Sim POI')}</span>
             </button>
           )}
           <button
             onClick={() => setPoiGuideAutoZoom(!poiGuide.autoZoom)}
-            title="Auto-zoom tighter as your POI moves closer to the active radar"
+            title={translate('Auto-zoom tighter as your POI moves closer to the active radar')}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[30px] rounded border font-bold cursor-pointer hover:brightness-110"
             style={{
               backgroundColor: poiGuide.autoZoom ? 'rgba(16,185,129,0.22)' : 'rgba(15,23,42,0.85)',
@@ -247,11 +248,11 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
             }}
           >
             <Lock className="w-3 h-3" />
-            <span>Auto-Zoom</span>
+            <span>{translate('Auto-Zoom')}</span>
           </button>
           <button
             onClick={() => setPoiGuideAudioTone(!poiGuide.audioTone)}
-            title="Play soft lock chime when POI enters lethal bomb blast radius"
+            title={translate('Play soft lock chime when POI enters lethal bomb blast radius')}
             className="p-1 rounded border cursor-pointer hover:brightness-110"
             style={{
               backgroundColor: poiGuide.audioTone ? 'rgba(56,189,248,0.18)' : 'rgba(15,23,42,0.85)',
@@ -263,7 +264,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           </button>
           <button
             onClick={() => stopPoiGuide()}
-            title="Exit Precision POI Guidance (Esc)"
+            title={translate('Exit Precision POI Guidance (Esc)')}
             className="inline-flex items-center gap-0.5 px-2.5 py-1.5 min-h-[30px] rounded border font-bold cursor-pointer hover:brightness-110 text-slate-300"
             style={{ backgroundColor: 'rgba(15,23,42,0.85)', borderColor: 'var(--border)' }}
           >
@@ -288,11 +289,11 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
             <div className="text-xs font-extrabold font-mono-tac tracking-wide" style={{ color: bannerColor }}>
               {!nudge
                 ? poiGuide.simSpi !== undefined
-                  ? `TAP MAP · ${activeSub.shortLabel}`
-                  : `SET POI · ${target.g}-KP${target.kp} (${activeSub.shortLabel})`
+                  ? translate('CLICK MAP NEAR {unit} TO PLACE SIMULATED POI', { unit: activeSub.shortLabel })
+                  : translate('PLACE POI IN WAR THUNDER NEAR {grid}-KP{kp} ({unit})', { grid: target.g, kp: target.kp, unit: activeSub.shortLabel })
                 : inKillZone
-                  ? `RELEASE ${weapon.shortName.toUpperCase()} · ${Math.round(nudge.distM)}m`
-                  : `${nudge.arrow} ${Math.round(nudge.distM)}m ${nudge.cardinal} (${nudge.deltaText})`}
+                  ? translate('KILL SOLUTION — RELEASE {weapon} ({dist}m ≤ {radius}m)', { weapon: weapon.shortName.toUpperCase(), dist: Math.round(nudge.distM), radius: lethalM })
+                  : translate('{arrow} MOVE POI {dist}m {dir} ({delta})', { arrow: nudge.arrow, dist: Math.round(nudge.distM), dir: nudge.cardinal, delta: nudge.deltaText })}
             </div>
             {nudge && (
               <div className="flex items-center gap-2 mt-1">
@@ -303,7 +304,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
                   />
                 </div>
                 <span className="text-[10px] font-mono-tac text-slate-300">
-                  <b className="text-amber-300">{activeSub.shortLabel}</b> · ≤{lethalM}m
+                  {translate('Target:')} <b className="text-amber-300">{activeSub.shortLabel}</b> {translate('· Lethal')} ≤{lethalM}m
                 </span>
               </div>
             )}
@@ -313,7 +314,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
         {inBlastCount > 1 && (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/25 border border-emerald-400 text-emerald-200 font-mono-tac text-[10px] font-extrabold shrink-0">
             <Flame className="w-3 h-3" />
-            {inBlastCount} IN BLAST!
+            {inBlastCount} {translate('IN BLAST!')}
           </span>
         )}
       </div>
@@ -380,7 +381,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
               <button
                 key={wp.id}
                 onClick={() => setPoiGuideWeapon(wp.id, undefined)}
-                title={`${wp.name} — Lethal ${wp.lethalM}m / Damage ${wp.damageM}m (${wp.note})`}
+                title={`${wp.name} — ${translate('Lethal')} ${wp.lethalM}m / ${translate('Damage')} ${wp.damageM}m (${wp.note})`}
                 className="px-1.5 py-0.5 rounded border text-[10px] font-mono-tac cursor-pointer hover:brightness-115 whitespace-nowrap"
                 style={{
                   backgroundColor: active ? 'rgba(56,189,248,0.24)' : 'rgba(15,23,42,0.85)',
@@ -395,7 +396,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           <select
             value={poiGuide.weaponId}
             onChange={(e) => setPoiGuideWeapon(e.target.value, undefined)}
-            title="Select any SEAD ordnance splash preset"
+            title={translate('Select any SEAD ordnance splash preset')}
             className="px-1.5 py-0.5 rounded border text-[10px] font-mono-tac outline-none cursor-pointer max-w-[140px]"
             style={{ backgroundColor: 'rgba(15,23,42,0.95)', borderColor: 'var(--border)', color: '#cbd5e1' }}
           >
@@ -408,14 +409,14 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           <button
             onClick={() => setPoiGuideWeapon(poiGuide.weaponId, Math.max(5, lethalM - 5))}
             className="px-1 py-0.5 rounded border text-[10px] font-mono-tac cursor-pointer bg-slate-900 border-slate-700 text-slate-300"
-            title="Decrease custom lethal radius by 5m"
+            title={translate('Decrease custom lethal radius by 5m')}
           >
             -5
           </button>
           <button
             onClick={() => setPoiGuideWeapon(poiGuide.weaponId, Math.min(120, lethalM + 5))}
             className="px-1 py-0.5 rounded border text-[10px] font-mono-tac cursor-pointer bg-slate-900 border-slate-700 text-slate-300"
-            title="Increase custom lethal radius by 5m"
+            title={translate('Increase custom lethal radius by 5m')}
           >
             +5
           </button>
@@ -427,7 +428,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
               onClick={onMarkDeadAndNext}
               className="px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer hover:brightness-115 bg-red-500/20 border-red-400/70 text-red-200 whitespace-nowrap"
             >
-              Mark Dead{nextAliveLabel ? ` → ${nextAliveLabel}` : ''}
+              {translate('Mark Dead')}{nextAliveLabel ? ` → ${nextAliveLabel}` : ''}
             </button>
           )}
           <button

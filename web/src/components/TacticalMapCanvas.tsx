@@ -1,3 +1,4 @@
+import { translate, categoryLabel, type Message, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Crosshair,
@@ -79,7 +80,7 @@ interface ContextMenuState {
   afId?: string;
 }
 
-const MAPS: { id: string; label: string }[] = [
+const MAPS: { id: string; label: Message }[] = [
   { id: 'city', label: 'Southeastern City' },
   { id: 'archipelago', label: 'Archipelago' },
   { id: 'kamchatka', label: 'Kamchatka' },
@@ -213,6 +214,7 @@ function pickScaleBarKm(pxPerKm: number): { km: number; px: number; label: strin
 }
 
 export const TacticalMapCanvas: React.FC = () => {
+  const language = useLanguage();
   const ui = useTacStore((s) => s.ui);
   const mapBundles = useTacStore((s) => s.mapBundles);
   const losGrid = useTacStore((s) => s.losGrid);
@@ -477,13 +479,13 @@ export const TacticalMapCanvas: React.FC = () => {
     if (latest && latest.id > lastHudKillToastIdRef.current) {
       lastHudKillToastIdRef.current = latest.id;
       addToast({
-        title: `${evTitle(latest.kind)} · ${guidedTarget.lbl}`,
+        title:
+          latest.kind === 'aew_destroyed'
+            ? `AEW DESTROYED · ${guidedTarget.lbl}`
+            : translate('RADAR DESTROYED · {site}', { site: guidedTarget.lbl }),
         message: latest.msg,
         level: 'success',
       });
-    }
-    function evTitle(kind: string) {
-      return kind === 'aew_destroyed' ? 'AEW DESTROYED' : 'RADAR DESTROYED';
     }
   }, [poiGuide?.active, guidedTarget, live.hudFeed, addToast]);
 
@@ -1023,9 +1025,9 @@ export const TacticalMapCanvas: React.FC = () => {
 
           hits.push({
             x: sx, y: sy, r: Math.max(10, Math.round(11 * iconScale)),
-            title: `${sh.name} (${sh.role})${dead ? ' [DESTROYED]' : ''}`,
+            title: `${sh.name} (${sh.role})${dead ? ' ' + translate('[DESTROYED]') : ''}`,
             subtitle: `${sh.cls} · ${sh.g}-KP${sh.kp}`,
-            body: `AA Range: ${sh.rangeKm.toFixed(0)} km · Click to inspect`,
+            body: translate('AA Range: {range} km · Click to inspect', { range: sh.rangeKm.toFixed(0) }),
             targetKey: sh.key,
             worldX: sh.x, worldZ: sh.z,
           });
@@ -1061,9 +1063,9 @@ export const TacticalMapCanvas: React.FC = () => {
 
           hits.push({
             x: bx, y: by, r: Math.max(9, Math.round((isCoastal ? 11 : 9.5) * iconScale)),
-            title: `${b.lbl}${isCoastal ? '' : ` (${b.kind})`}${dead ? ' [DESTROYED]' : ''}`,
+            title: `${b.lbl}${isCoastal ? '' : ` (${categoryLabel(b.kind)})`}${dead ? ' ' + translate('[DESTROYED]') : ''}`,
             subtitle: `${b.g}-KP${b.kp} (${keypadLabel(b.kp)})`,
-            body: `AA: ${b.aa} · Right-click → Guide Accurate POI${b.subs?.length ? ` (${b.subs.length} SPAA)` : ''}`,
+            body: `${translate('AA Defenses: {aa}', { aa: b.aa })} · ${translate('Guide POI')}${b.subs?.length ? ` (${b.subs.length} SPAA)` : ''}`,
             targetKey: b.key,
             worldX: b.x, worldZ: b.z,
           });
@@ -1119,9 +1121,9 @@ export const TacticalMapCanvas: React.FC = () => {
 
           hits.push({
             x: rx, y: ry, r: Math.max(10, Math.round(11 * iconScale)),
-            title: `${r.lbl} (${r.cls})${dead ? ' [DESTROYED]' : ''}`,
-            subtitle: `${r.g}-KP${r.kp} · Early Warning Radar`,
-            body: `150–200 km detection · Click to inspect`,
+            title: `${r.lbl} (${r.cls})${dead ? ' ' + translate('[DESTROYED]') : ''}`,
+            subtitle: translate('{grid}-KP{kp} · Early Warning Radar', { grid: r.g, kp: r.kp }),
+            body: translate('150–200 km detection · Click to inspect'),
             targetKey: r.key,
             worldX: r.x, worldZ: r.z,
           });
@@ -1268,8 +1270,8 @@ export const TacticalMapCanvas: React.FC = () => {
               ctx.restore();
 
               const parts = [sub.label];
-              if (isDone) parts.push('✓ DONE');
-              else if (willKill && dM !== null) parts.push(`✓ KILL ${Math.round(dM)}m`);
+              if (isDone) parts.push(translate('✓ DONE'));
+              else if (willKill && dM !== null) parts.push(translate('✓ KILL {dist}m', { dist: Math.round(dM) }));
               else if (dM !== null && dM <= 1500) parts.push(`${Math.round(dM)}m`);
               const lblTxt = parts.join(' · ');
               ctx.font = '700 10px monospace';
@@ -1309,8 +1311,8 @@ export const TacticalMapCanvas: React.FC = () => {
                 y: uy,
                 r: 13,
                 title: `${s.lbl} — ${sub.label}`,
-                subtitle: dM !== null ? `${Math.round(dM)} m from SPI` : `Offset (${Math.round(sub.dxM)}m E, ${Math.round(sub.dzM)}m N)`,
-                body: isDone ? 'Tasked (click to re-select)' : 'Click to lock POI Guidance onto this unit',
+                subtitle: dM !== null ? translate('{dist} m from SPI', { dist: Math.round(dM) }) : translate('Offset ({east}m E, {north}m N)', { east: Math.round(sub.dxM), north: Math.round(sub.dzM) }),
+                body: isDone ? translate('Tasked (click to re-select)') : translate('Click to lock POI Guidance onto this unit'),
                 targetKey: s.key,
                 subId: sub.id,
                 worldX: sub.xKm,
@@ -1399,16 +1401,16 @@ export const TacticalMapCanvas: React.FC = () => {
             if (isFocus || effStatus === 'hot' || effStatus === 'alive' || effStatus === 'degraded' || ui.camera.zoom >= 1.8) {
               const statusSuffix =
                 effStatus === 'hot'
-                  ? ` · HOT ☠${hotSam?.kills ?? samSt?.kills ?? 0}${(hotSam?.intercepts ?? samSt?.intercepts ?? 0) > 0 ? ` ⚡${hotSam?.intercepts ?? samSt?.intercepts}` : ''}`
+                  ? ` · ${translate('HOT')} ☠${hotSam?.kills ?? samSt?.kills ?? 0}${(hotSam?.intercepts ?? samSt?.intercepts ?? 0) > 0 ? ` ⚡${hotSam?.intercepts ?? samSt?.intercepts}` : ''}`
                   : effStatus === 'degraded' && samSt
-                    ? ` · DMG ${samSt.radarsKilled}/${samSt.radarsTotal}R`
+                    ? ` · ${translate('DMG')} ${samSt.radarsKilled}/${samSt.radarsTotal}R`
                     : effStatus === 'alive'
-                      ? ' · LIVE'
+                      ? ' ' + translate('· LIVE')
                       : '';
               labelQueue.push({
                 priority: effStatus === 'hot' ? 98 : isFocus ? 100 : effStatus === 'degraded' ? 90 : effStatus === 'alive' ? 84 : s.isLong ? 66 : 58,
                 ax: sx, ay: sy,
-                text: dead ? `${s.lbl} ✕ DEAD` : `${s.lbl}${statusSuffix}`,
+                text: dead ? translate('{site} ✕ DEAD', { site: s.lbl }) : `${s.lbl}${statusSuffix}`,
                 color: dead ? '#94a3b8' : effStatus === 'hot' ? '#fecaca' : effStatus === 'degraded' ? '#fde68a' : effStatus === 'alive' ? '#a7f3d0' : isLight ? '#0f172a' : '#f8fafc',
                 border: effStatus === 'hot' ? '#ef4444' : effStatus === 'degraded' ? '#f59e0b' : effStatus === 'alive' ? '#10b981' : isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
                 force: isFocus || effStatus === 'hot' || effStatus === 'degraded',
@@ -1420,9 +1422,9 @@ export const TacticalMapCanvas: React.FC = () => {
           if (!isGuidedSite) {
             hits.push({
               x: sx, y: sy, r: Math.max(11, Math.round(12 * iconScale)),
-              title: `${s.lbl} (${s.sys})${dead ? ' [DEAD]' : effStatus === 'hot' ? ` [HOT · ${hotSam?.kills ?? samSt?.kills ?? 0}K]` : effStatus === 'degraded' && samSt ? ` [DMG ${samSt.radarsKilled}/${samSt.radarsTotal}R]` : effStatus === 'alive' ? ' [LIVE SPOTTED]' : ''}`,
-              subtitle: `${s.g}-KP${s.kp} · Cover: ${s.cov}`,
-              body: `${hotSam ? `ACTIVE FIRE: ${hotSam.kills} air kill(s), ${hotSam.intercepts} intercept(s)${hotSam.lastVictim ? ` · Last: ${hotSam.lastVictim}` : ''}\n` : ''}Right-click → Guide Accurate POI (Radars First)`,
+              title: `${s.lbl} (${s.sys})${dead ? ' ' + translate('[DEAD]') : effStatus === 'hot' ? ` [${translate('HOT')} · ${hotSam?.kills ?? samSt?.kills ?? 0}K]` : effStatus === 'degraded' && samSt ? ` [${translate('DMG')} ${samSt.radarsKilled}/${samSt.radarsTotal}R]` : effStatus === 'alive' ? ' ' + translate('[LIVE SPOTTED]') : ''}`,
+              subtitle: translate('{grid}-KP{kp} · Cover: {cover}', { grid: s.g, kp: s.kp, cover: s.cov }),
+              body: `${hotSam ? `${translate('ACTIVE FIRE: {kills} air kill(s), {intercepts} intercept(s)', { kills: hotSam.kills, intercepts: hotSam.intercepts })}${hotSam.lastVictim ? ` · ${translate('Last:')} ${hotSam.lastVictim}` : ''}\n` : ''}${translate('Right-click → Guide Accurate POI (Radars First)')}`,
               targetKey: s.key,
               worldX: s.x, worldZ: s.z,
             });
@@ -1467,10 +1469,10 @@ export const TacticalMapCanvas: React.FC = () => {
 
           hits.push({
             x: ax, y: ay, r: Math.max(11, Math.round(12 * iconScale)),
-            title: `${isFriendly ? 'Friendly' : 'Enemy'} ${af.lbl}${af.car ? ' (Carrier)' : ''}`,
-            subtitle: `${af.g}-KP${af.kp}${af.aa && af.aa !== 'None' ? ` · AA: ${af.aa}` : ''}`,
+            title: `${isFriendly ? translate('Friendly') : translate('Enemy')} ${af.lbl}${af.car ? ` (${translate('Aircraft Carrier')})` : ''}`,
+            subtitle: `${af.g}-KP${af.kp}${af.aa && af.aa !== 'None' ? ` · ${translate('AA Defenses: {aa}', { aa: af.aa })}` : ''}`,
             body: !af.car && af.subs?.length
-              ? `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km) · Right-click → Guide Airfield AA POI (${af.subs.length} SPAA)`
+              ? `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km) · ${translate('Guide POI')} (${af.subs.length} SPAA)`
               : `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km)`,
             afId: af.id,
             targetKey: !isFriendly && !af.car ? `af:${af.id}` : undefined,
@@ -1612,7 +1614,7 @@ export const TacticalMapCanvas: React.FC = () => {
           x: wx, y: wy, r: 10,
           title: `WP${wp.index}: ${wp.name} [${wp.phase.toUpperCase()}]`,
           subtitle: `${wp.grid} · HDG ${Math.round(wp.hdgDeg)}° · Alt ${Math.round(wp.altM)}m`,
-          body: wp.note || `Min SAM clear: ${wp.minSamKm.toFixed(1)} km`,
+          body: wp.note || translate('Min SAM clear: {dist} km', { dist: wp.minSamKm.toFixed(1) }),
           worldX: wp.x, worldZ: wp.z,
         });
       }
@@ -1756,9 +1758,9 @@ export const TacticalMapCanvas: React.FC = () => {
           x: it.ox,
           y: it.oy,
           r,
-          title: `${it.side === 'enemy' ? 'Enemy' : it.side === 'squad' ? 'Squad' : 'Friendly'} ${info.title}`,
+          title: `${it.side === 'enemy' ? translate('Enemy') : it.side === 'squad' ? translate('Squad') : translate('Friendly')} ${info.title}`,
           subtitle: `${g.full}${hdgStr}`,
-          body: `BRA ${String(brgDeg).padStart(3, '0')}° / ${distKm.toFixed(1)} km from YOU`,
+          body: translate('BRA {bearing}° / {dist} km from YOU', { bearing: String(brgDeg).padStart(3, '0'), dist: distKm.toFixed(1) }),
           worldX: it.oxKm,
           worldZ: it.ozKm,
         });
@@ -1891,7 +1893,7 @@ export const TacticalMapCanvas: React.FC = () => {
         priority: 100,
         ax: playerSX,
         ay: playerSY,
-        text: `YOU ${Math.round(live.altM)}m · M${live.mach.toFixed(2)} · ${String(Math.round(live.headingDeg || 0)).padStart(3, '0')}°`,
+        text: translate('YOU {alt}m · M{mach} · {hdg}°', { alt: Math.round(live.altM), mach: live.mach.toFixed(2), hdg: String(Math.round(live.headingDeg || 0)).padStart(3, '0') }),
         color: '#39ff88',
         border: '#39ff88',
         force: true,
@@ -1935,10 +1937,10 @@ export const TacticalMapCanvas: React.FC = () => {
             x: dx,
             y: dy,
             r: 10,
-            title: `SAM Kill (${mm}:${ss}): ${d.killerSystem}`,
+            title: translate('SAM Kill ({mm}:{ss}): {system}', { mm, ss, system: d.killerSystem }),
             subtitle: `${d.victim}${d.craft ? ` (${d.craft})` : ''}`,
             body: d.siteLabel
-              ? `Attributed to ${d.siteLabel} (${d.distKm?.toFixed(1) ?? '?'} km · ${d.confidence} conf)`
+              ? translate('Attributed to {site} ({dist} km · {conf} conf)', { site: d.siteLabel, dist: d.distKm?.toFixed(1) ?? '?', conf: d.confidence })
               : d.msg,
             targetKey: d.siteKey,
             worldX: d.xKm,
@@ -2027,15 +2029,15 @@ export const TacticalMapCanvas: React.FC = () => {
           x: spix,
           y: spiy,
           r: 14,
-          title: `Live SPI (${spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)}`})`,
+          title: translate('Live SPI ({grid})', { grid: spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)}` }),
           subtitle: spi.targetLabel
             ? `${spi.targetLabel}${spi.subLabel ? ` · ${spi.subLabel}` : ''} · ${Math.round(spi.distM)} m ${spi.bearingCard || ''}`
-            : 'Open-terrain SPI',
+            : translate('Open-terrain SPI'),
           body: spi.quality === 'dead_on'
-            ? 'DEAD ON (< 25 m) — Clear for JSOW / GBU / LD-10 release'
+            ? translate('DEAD ON (< 25 m) — Clear for JSOW / GBU / LD-10 release')
             : spi.quality === 'close'
-              ? `CLOSE (${Math.round(spi.distM)} m, ΔE ${Math.round(spi.dxM)}m / ΔN ${Math.round(spi.dzM)}m) — Zoom 24× to verify`
-              : `Offset ${Math.round(spi.distM)} m ${spi.bearingCard || ''} from nearest enemy site`,
+              ? translate('CLOSE ({dist} m, ΔE {east}m / ΔN {north}m) — Zoom 24× to verify', { dist: Math.round(spi.distM), east: Math.round(spi.dxM), north: Math.round(spi.dzM) })
+              : translate('Offset {dist} m {dir} from nearest enemy site', { dist: Math.round(spi.distM), dir: spi.bearingCard || '' }),
           targetKey: spi.targetKey,
           worldX: spi.xKm,
           worldZ: spi.zKm,
@@ -2313,8 +2315,8 @@ export const TacticalMapCanvas: React.FC = () => {
 
       // Floating midpoint callout pill
       const midTxt = inZone
-        ? `✓ IN BLAST (${Math.round(nudge.distM)}m / ${activePoiLethalM}m)`
-        : `${nudge.arrow} MOVE ${Math.round(nudge.distM)}m ${nudge.cardinal}`;
+        ? translate('✓ IN BLAST ({dist}m / {radius}m)', { dist: Math.round(nudge.distM), radius: activePoiLethalM })
+        : translate('{arrow} MOVE {dist}m {dir}', { arrow: nudge.arrow, dist: Math.round(nudge.distM), dir: nudge.cardinal });
       ctx.font = '700 11px monospace';
       const mw = ctx.measureText(midTxt).width;
       const mx = (spix + tx) / 2;
@@ -2366,8 +2368,8 @@ export const TacticalMapCanvas: React.FC = () => {
         `${selectedAircraft ? selectedAircraft.shortName : 'Jet'} ~${jetSec}s`,
       ];
       if (rulerProbe) {
-        if (rulerProbe.directLos === true) parts.push('LOS CLEAR');
-        else if (rulerProbe.directLos === false) parts.push(`BLOCKED (Ridge ${Math.round(rulerProbe.peakTerrainM ?? 0)}m)`);
+        if (rulerProbe.directLos === true) parts.push(translate('LOS CLEAR'));
+        else if (rulerProbe.directLos === false) parts.push(translate('BLOCKED (Ridge {alt}m)', { alt: Math.round(rulerProbe.peakTerrainM ?? 0) }));
         parts.push(`${rulerProbe.shoradCrossings ?? 0} SHORAD`);
       }
       const label = parts.join(' · ');
@@ -2386,7 +2388,7 @@ export const TacticalMapCanvas: React.FC = () => {
 
     ctx.restore();
     hitsRef.current = hits;
-  }, [ui, bundle, assets, size, dpr, assetTick, losCanvas, live, rulerCoords, rulerProbe, hoveredTargetKey, hovered, selectedAircraft, poiGuide, activePoiSub, activeSpiPos, activePoiLethalM, activePoiWeapon]);
+  }, [language, ui, bundle, assets, size, dpr, assetTick, losCanvas, live, rulerCoords, rulerProbe, hoveredTargetKey, hovered, selectedAircraft, poiGuide, activePoiSub, activeSpiPos, activePoiLethalM, activePoiWeapon]);
 
   const makeVp = (): MapViewport => ({
     minKm: assets.minKm,
@@ -2721,13 +2723,13 @@ export const TacticalMapCanvas: React.FC = () => {
   const killedSet = new Set(ui.killedIds);
 
   const quickLayers: { key: keyof typeof ui.layers; label: string; hotkey?: string }[] = [
-    { key: 'rings', label: 'Rings', hotkey: 'S' },
-    { key: 'topo', label: 'Topo', hotkey: 'T' },
-    { key: 'roads', label: 'Roads' },
-    { key: 'grid', label: 'Grid', hotkey: 'G' },
-    { key: 'ships', label: 'Ships' },
-    { key: 'convoys', label: 'Convoys' },
-    { key: 'friendly', label: 'Friendly' },
+    { key: 'rings', label: translate('Rings'), hotkey: 'S' },
+    { key: 'topo', label: translate('Topo'), hotkey: 'T' },
+    { key: 'roads', label: translate('Roads') },
+    { key: 'grid', label: translate('Grid'), hotkey: 'G' },
+    { key: 'ships', label: translate('Ships') },
+    { key: 'convoys', label: translate('Convoys') },
+    { key: 'friendly', label: translate('Friendly') },
   ];
 
   return (
@@ -2774,10 +2776,10 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
           >
             {MAPS.map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
+              <option key={m.id} value={m.id}>{translate(m.label)}</option>
             ))}
             {(ui.mapId === 'live_wt' || (live.inMatch && live.detectedMapId === 'live_wt')) && (
-              <option value="live_wt">Live WT Map (8111)</option>
+              <option value="live_wt">{translate('Live WT Map (8111)')}</option>
             )}
           </select>
 
@@ -2790,7 +2792,7 @@ export const TacticalMapCanvas: React.FC = () => {
               color: ui.mirror ? '#7dd3fc' : '#94a3b8',
             }}
           >
-            {ui.mirror ? 'Mirror' : 'Std'}
+            {ui.mirror ? translate('Mirror') : translate('Std')}
           </button>
 
           <div className="flex rounded border overflow-hidden text-[11px] font-bold" style={{ borderColor: 'var(--border)' }}>
@@ -2802,7 +2804,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 color: ui.myTeam === 2 ? '#38bdf8' : '#64748b',
               }}
             >
-              BLU
+              {translate('BLU')}
             </button>
             <button
               onClick={() => setMap(ui.mapId, ui.mirror, 1)}
@@ -2812,13 +2814,13 @@ export const TacticalMapCanvas: React.FC = () => {
                 color: ui.myTeam === 1 ? '#f87171' : '#64748b',
               }}
             >
-              RED
+              {translate('RED')}
             </button>
           </div>
 
           {!isLiveWTMode && bundle?.dataVersion && (
             <span
-              title="Nuclear Escalation map dataset version"
+              title={translate('Nuclear Escalation map dataset version')}
               className="hidden sm:inline-block px-1.5 py-0.5 rounded border text-[10px] font-mono-tac"
               style={{
                 backgroundColor: 'rgba(15, 23, 42, 0.85)',
@@ -2833,7 +2835,7 @@ export const TacticalMapCanvas: React.FC = () => {
           {live.inMatch && live.detectedMapId && (live.detectedMapId !== ui.mapId || (live.detectedMapId !== 'live_wt' && (Boolean(live.detectedMirror) !== ui.mirror || (live.detectedMyTeam && live.detectedMyTeam !== ui.myTeam)))) && (
             <button
               onClick={() => setMap(live.detectedMapId!, Boolean(live.detectedMirror), live.detectedMyTeam || ui.myTeam)}
-              title="Switch tactical map, mirror, and team to match your live War Thunder battle"
+              title={translate('Switch tactical map, mirror, and team to match your live War Thunder battle')}
               className="px-2 py-1 rounded border text-[11px] font-bold cursor-pointer hover:brightness-110"
               style={{
                 backgroundColor: 'rgba(16, 185, 129, 0.2)',
@@ -2841,13 +2843,13 @@ export const TacticalMapCanvas: React.FC = () => {
                 color: '#6ee7b7',
               }}
             >
-              Sync: {live.detectedMapName || live.detectedMapId}
+              {translate('Sync:')} {live.detectedMapName || live.detectedMapId}
             </button>
           )}
 
           <button
             onClick={() => setDrawerOpen(!drawerOpen)}
-            title={drawerOpen ? 'Hide Inspector Panel' : 'Show Inspector Panel'}
+            title={drawerOpen ? translate('Hide Inspector Panel') : translate('Show Inspector Panel')}
             className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer hover:brightness-110"
             style={{
               backgroundColor: drawerOpen ? 'rgba(15, 23, 42, 0.9)' : 'var(--accent-soft)',
@@ -2856,13 +2858,13 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
           >
             {drawerOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{drawerOpen ? 'Hide' : 'Panel'}</span>
+            <span className="hidden sm:inline">{drawerOpen ? translate('Hide') : translate('Panel')}</span>
           </button>
 
           {!isLiveWTMode && bundle && samCountsSummary.total > 0 && (
             <button
               onClick={() => setSamBoardOpen(!samBoardOpen)}
-              title="Toggle Enemy SAM Liveness & Quick POI Guidance Board"
+              title={translate('Toggle Enemy SAM Liveness & Quick POI Guidance Board')}
               className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-bold font-mono-tac cursor-pointer hover:brightness-110"
               style={{
                 backgroundColor: samBoardOpen
@@ -2876,7 +2878,7 @@ export const TacticalMapCanvas: React.FC = () => {
             >
               <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
               <span>
-                SAMs:{samCountsSummary.alive + samCountsSummary.hot}/{samCountsSummary.total}
+                {translate('SAMs:')}{samCountsSummary.alive + samCountsSummary.hot}/{samCountsSummary.total}
                 {samCountsSummary.hot > 0 ? ` · ${samCountsSummary.hot}H` : ''}
                 {samCountsSummary.dead > 0 ? ` · ${samCountsSummary.dead}D` : ''}
               </span>
@@ -2895,7 +2897,7 @@ export const TacticalMapCanvas: React.FC = () => {
           >
             <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
               <i className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block" />
-              {live.detectedMapName || 'LIVE'}
+              {live.detectedMapName || translate('LIVE')}
             </span>
             {live.playerCraft && (
               <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-sky-300 font-bold uppercase">
@@ -2923,7 +2925,7 @@ export const TacticalMapCanvas: React.FC = () => {
                     if (spi.targetKey) selectTarget(spi.targetKey);
                     setCamera(focusX, focusZ, spi.targetKey && spi.distM <= 1500 ? 24 : Math.max(ui.camera.zoom, 6));
                   }}
-                  title="Click to zoom directly onto your live SPI / 24× SAM Pad Blueprint"
+                  title={translate('Click to zoom directly onto your live SPI / 24× SAM Pad Blueprint')}
                   className="px-1.5 py-0.5 rounded border font-bold cursor-pointer hover:brightness-125"
                   style={{ backgroundColor: bg, borderColor: col, color: col }}
                 >
@@ -2942,11 +2944,11 @@ export const TacticalMapCanvas: React.FC = () => {
                     selectTarget(top.siteKey);
                     setCamera(top.xKm, top.zKm, Math.max(ui.camera.zoom, 6));
                   }}
-                  title={`Confirmed active enemy SAMs (${hotList.length} hot) — Click to focus ${top.siteLabel}`}
+                  title={translate('Confirmed active enemy SAMs ({count} hot) — Click to focus {site}', { count: hotList.length, site: top.siteLabel })}
                   className="px-1.5 py-0.5 rounded border font-bold cursor-pointer hover:brightness-125"
                   style={{ backgroundColor: 'rgba(239,68,68,0.22)', borderColor: '#ef4444', color: '#fecaca' }}
                 >
-                  HOT {top.siteLabel} {top.kills > 0 ? `☠${top.kills}` : `⚡${top.intercepts}`}{hotList.length > 1 ? ` +${hotList.length - 1}` : ''}
+                  {translate('HOT')} {top.siteLabel} {top.kills > 0 ? `☠${top.kills}` : `⚡${top.intercepts}`}{hotList.length > 1 ? ` +${hotList.length - 1}` : ''}
                 </button>
               );
             })()}
@@ -2954,22 +2956,22 @@ export const TacticalMapCanvas: React.FC = () => {
             {live.nearestBandit && (
               <button
                 onClick={() => setCamera(live.nearestBandit!.xKm, live.nearestBandit!.zKm, Math.max(ui.camera.zoom, 2.5))}
-                title="Click to snap camera to nearest enemy aircraft"
+                title={translate('Click to snap camera to nearest enemy aircraft')}
                 className="px-1.5 py-0.5 rounded border font-bold cursor-pointer hover:brightness-125"
                 style={{ backgroundColor: 'rgba(255,46,151,0.2)', borderColor: '#ff2e97', color: '#fbcfe8' }}
               >
-                BANDIT {String(Math.round(live.nearestBandit.bearingDeg)).padStart(3, '0')}°/{live.nearestBandit.rangeKm.toFixed(1)}k
+                {translate('BANDIT')} {String(Math.round(live.nearestBandit.bearingDeg)).padStart(3, '0')}°/{live.nearestBandit.rangeKm.toFixed(1)}k
               </button>
             )}
 
             <span className="text-slate-600">|</span>
             {[
-              { k: 'air', lbl: 'AIR', count: live.enemyCounts?.air ?? 0, col: '#ff2e97', on: true, click: undefined },
+              { k: 'air', lbl: translate('AIR'), count: live.enemyCounts?.air ?? 0, col: '#ff2e97', on: true, click: undefined },
               { k: 'aa', lbl: 'AA', count: (live.enemyCounts?.aa ?? 0) + (live.enemyCounts?.radar ?? 0), col: '#ef4444', on: ui.layers.liveShowAA !== false, click: () => toggleLayer('liveShowAA', ui.layers.liveShowAA === false) },
-              { k: 'ship', lbl: 'SHIP', count: live.enemyCounts?.ship ?? 0, col: '#ff3b6b', on: ui.layers.liveShowShips !== false, click: () => toggleLayer('liveShowShips', ui.layers.liveShowShips === false) },
+              { k: 'ship', lbl: translate('SHIP'), count: live.enemyCounts?.ship ?? 0, col: '#ff3b6b', on: ui.layers.liveShowShips !== false, click: () => toggleLayer('liveShowShips', ui.layers.liveShowShips === false) },
               { k: 'wh', lbl: 'WH', count: live.enemyCounts?.warehouse ?? 0, col: '#facc15', on: ui.layers.liveShowWarehouses !== false, click: () => toggleLayer('liveShowWarehouses', ui.layers.liveShowWarehouses === false) },
-              { k: 'str', lbl: 'STR', count: live.enemyCounts?.stronghold ?? 0, col: '#f43f5e', on: ui.layers.liveShowStrongholds !== false, click: () => toggleLayer('liveShowStrongholds', ui.layers.liveShowStrongholds === false) },
-              { k: 'arm', lbl: 'ARM', count: live.enemyCounts?.armor ?? 0, col: '#ea580c', on: ui.layers.liveShowArmor !== false, click: () => toggleLayer('liveShowArmor', ui.layers.liveShowArmor === false) },
+              { k: 'str', lbl: translate('STR'), count: live.enemyCounts?.stronghold ?? 0, col: '#f43f5e', on: ui.layers.liveShowStrongholds !== false, click: () => toggleLayer('liveShowStrongholds', ui.layers.liveShowStrongholds === false) },
+              { k: 'arm', lbl: translate('ARM'), count: live.enemyCounts?.armor ?? 0, col: '#ea580c', on: ui.layers.liveShowArmor !== false, click: () => toggleLayer('liveShowArmor', ui.layers.liveShowArmor === false) },
             ]
               .filter((b) => b.count > 0)
               .map((b) => (
@@ -2996,9 +2998,9 @@ export const TacticalMapCanvas: React.FC = () => {
                 borderColor: ui.layers.liveFollowPlayer ? '#39ff88' : 'var(--border)',
                 color: ui.layers.liveFollowPlayer ? '#39ff88' : '#94a3b8',
               }}
-              title="Toggle Follow Ownship Camera (F)"
+              title={translate('Toggle Follow Ownship Camera (F)')}
             >
-              Follow F
+              {translate('Follow F')}
             </button>
             <button
               onClick={() => toggleLayer('liveOwnshipRings', ui.layers.liveOwnshipRings === false)}
@@ -3009,7 +3011,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 color: ui.layers.liveOwnshipRings !== false ? '#bae6fd' : '#64748b',
               }}
             >
-              Rings
+              {translate('Rings')}
             </button>
             <button
               onClick={() => toggleLayer('liveAutoSync', ui.layers.liveAutoSync === false)}
@@ -3019,9 +3021,9 @@ export const TacticalMapCanvas: React.FC = () => {
                 borderColor: ui.layers.liveAutoSync !== false ? '#34d399' : 'var(--border)',
                 color: ui.layers.liveAutoSync !== false ? '#6ee7b7' : '#64748b',
               }}
-              title="Auto-switch map, mirror, and team from live 8111"
+              title={translate('Auto-switch map, mirror, and team from live 8111')}
             >
-              Auto
+              {translate('Auto')}
             </button>
           </div>
         )}
@@ -3037,7 +3039,7 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
           >
             <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[9px] uppercase">
-              {ui.activePlan.author ? 'AI Route' : 'Route'}
+              {ui.activePlan.author ? translate('AI Route') : translate('Route')}
             </span>
             <span
               className="font-mono-tac truncate max-w-[260px]"
@@ -3054,7 +3056,7 @@ export const TacticalMapCanvas: React.FC = () => {
               style={{ backgroundColor: 'rgba(15,23,42,0.85)', borderColor: 'var(--border-strong)', color: '#38bdf8' }}
             >
               {ui.layers.route === false ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-              <span>{ui.layers.route === false ? 'Show' : 'Hide'}</span>
+              <span>{ui.layers.route === false ? translate('Show') : translate('Hide')}</span>
             </button>
             <button
               onClick={() => clearPlan()}
@@ -3062,7 +3064,7 @@ export const TacticalMapCanvas: React.FC = () => {
               style={{ backgroundColor: 'rgba(127,29,29,0.45)', borderColor: 'rgba(248,113,113,0.5)', color: '#fca5a5' }}
             >
               <X className="w-3 h-3" />
-              <span>Clear</span>
+              <span>{translate('Clear')}</span>
             </button>
           </div>
         )}
@@ -3080,7 +3082,7 @@ export const TacticalMapCanvas: React.FC = () => {
               setRulerMode(true);
             }
           }}
-          title="Physics Ruler & LOS Probe (R or Shift+Drag)"
+          title={translate('Physics Ruler & LOS Probe (R or Shift+Drag)')}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer backdrop-blur-md shadow"
           style={{
             backgroundColor: rulerMode ? 'rgba(250, 204, 21, 0.22)' : 'rgba(8, 16, 28, 0.88)',
@@ -3089,7 +3091,7 @@ export const TacticalMapCanvas: React.FC = () => {
           }}
         >
           <Ruler className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Ruler</span>
+          <span className="hidden md:inline">{translate('Ruler')}</span>
         </button>
 
         {rulerCoords && (
@@ -3098,13 +3100,13 @@ export const TacticalMapCanvas: React.FC = () => {
             className="px-2 py-1.5 rounded-lg border text-xs cursor-pointer backdrop-blur-md"
             style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#fef08a' }}
           >
-            Clear
+            {translate('Clear')}
           </button>
         )}
 
         <button
           onClick={() => setCamera(ui.camera.cx, ui.camera.cz, Math.min(320, ui.camera.zoom * 1.4))}
-          title="Zoom In (+)"
+          title={translate('Zoom In (+)')}
           className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
           style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
@@ -3112,7 +3114,7 @@ export const TacticalMapCanvas: React.FC = () => {
         </button>
         <button
           onClick={() => setCamera(ui.camera.cx, ui.camera.cz, Math.max(1, ui.camera.zoom / 1.4))}
-          title="Zoom Out (-)"
+          title={translate('Zoom Out (-)')}
           className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
           style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
@@ -3120,7 +3122,7 @@ export const TacticalMapCanvas: React.FC = () => {
         </button>
         <button
           onClick={() => setCamera(0, 0, 1.05)}
-          title="Fit Full Map (0)"
+          title={translate('Fit Full Map (0)')}
           className="p-1.5 rounded-lg border cursor-pointer backdrop-blur-md"
           style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
@@ -3137,7 +3139,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 bundle?.airfields?.find((x) => x.id === rawAf);
               if (s) setCamera(s.x, s.z, 24);
             }}
-            title="Zoom to Pad Blueprint (24×)"
+            title={translate('Zoom to Pad Blueprint (24×)')}
             className="flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer backdrop-blur-md"
             style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
           >
@@ -3157,7 +3159,7 @@ export const TacticalMapCanvas: React.FC = () => {
               style={{ backgroundColor: 'rgba(8, 16, 28, 0.92)', borderColor: '#f97316', color: '#e2e8f0' }}
             >
               <span className="text-orange-300 font-bold uppercase mr-0.5">
-                {loadingLos ? 'LOS...' : 'LOS Alt:'}
+                {loadingLos ? translate('LOS...') : translate('LOS Alt:')}
               </span>
               {LOS_ALT_PRESETS.map((p) => {
                 const active = Math.round(ui.layers.losAltM) === p.m;
@@ -3178,9 +3180,9 @@ export const TacticalMapCanvas: React.FC = () => {
               })}
               <span className="h-3 w-px bg-slate-700 mx-0.5" />
               <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-red-500 inline-block" />SHORAD</span>
-              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-orange-500 inline-block" />LR</span>
-              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-sky-400 inline-block" />Ship</span>
-              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-fuchsia-500 inline-block" />Multi</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-orange-500 inline-block" />{translate('LR')}</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-sky-400 inline-block" />{translate('Ship')}</span>
+              <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-sm bg-fuchsia-500 inline-block" />{translate('Multi')}</span>
             </div>
           )}
 
@@ -3191,7 +3193,7 @@ export const TacticalMapCanvas: React.FC = () => {
           >
             <button
               onClick={() => toggleLayer('los')}
-              title="Toggle Terrain-Masked Threat LOS (L)"
+              title={translate('Toggle Terrain-Masked Threat LOS (L)')}
               className="px-2 py-1 rounded font-bold cursor-pointer border"
               style={{
                 backgroundColor: ui.layers.los ? 'rgba(249, 115, 22, 0.24)' : 'transparent',
@@ -3199,7 +3201,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 color: ui.layers.los ? '#fdba74' : '#94a3b8',
               }}
             >
-              Threat LOS <span className="opacity-50 font-mono-tac">L</span>
+              {translate('Threat LOS')} <span className="opacity-50 font-mono-tac">L</span>
             </button>
             <span className="h-3.5 w-px bg-slate-700" />
             {quickLayers.map((ql) => {
@@ -3234,7 +3236,7 @@ export const TacticalMapCanvas: React.FC = () => {
           </div>
           <button
             onClick={() => setLegendOpen((o) => !o)}
-            title="Map Symbol Legend & Hotkeys"
+            title={translate('Map Symbol Legend & Hotkeys')}
             className="p-1.5 rounded-lg border backdrop-blur-md cursor-pointer"
             style={{
               backgroundColor: legendOpen ? 'var(--accent-soft)' : 'rgba(8, 16, 28, 0.86)',
@@ -3254,46 +3256,46 @@ export const TacticalMapCanvas: React.FC = () => {
           style={{ backgroundColor: 'rgba(8, 16, 28, 0.96)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
           <div className="flex items-center justify-between font-bold text-xs text-cyan-300">
-            <span>Symbol Legend &amp; Shortcuts</span>
+            <span>{translate('Symbol Legend & Shortcuts')}</span>
             <button onClick={() => setLegendOpen(false)} className="cursor-pointer text-slate-400 hover:text-white"><X className="w-3.5 h-3.5" /></button>
           </div>
           <div className="grid grid-cols-2 gap-y-1 text-[10px]">
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block border border-white" style={{ backgroundColor: ui.layers.liveEnemyAirColor || '#ff2e97', clipPath: 'polygon(50% 0%, 100% 100%, 50% 72%, 0% 100%)' }} />
-              Enemy Jet + Vec
+              {translate('Enemy Jet + Vec')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block rounded-t-full bg-red-500 border border-white" />
-              AA / SAM Dome
+              {translate('AA / SAM Dome')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block bg-purple-400 border border-white" style={{ clipPath: 'polygon(50% 0%, 100% 100%, 0% 100%)' }} />
-              Radar Emitter
+              {translate('Radar Emitter')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block bg-yellow-400 border border-slate-900" style={{ clipPath: 'polygon(50% 0%, 100% 42%, 88% 100%, 12% 100%, 0% 42%)' }} />
-              Ammo Warehouse
+              {translate('Ammo Warehouse')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block rounded-sm bg-orange-400 border border-slate-900" />
-              Fuel / Tank Depot
+              {translate('Fuel / Tank Depot')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block bg-rose-500 border border-yellow-200" style={{ clipPath: 'polygon(50% 0%, 100% 38%, 81% 100%, 19% 100%, 0% 38%)' }} />
-              Stronghold / Base
+              {translate('Stronghold / Base')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block bg-rose-500 border border-white" style={{ clipPath: 'polygon(50% 0%, 95% 35%, 80% 100%, 20% 100%, 5% 35%)' }} />
-              Warship / Carrier
+              {translate('Warship / Carrier')}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="w-2.5 h-2.5 inline-block bg-orange-600 border border-slate-900" />
-              Armor / Convoy
+              {translate('Armor / Convoy')}
             </span>
           </div>
           <div className="pt-1.5 border-t border-slate-700 text-[10px] space-y-0.5 font-mono-tac text-slate-300">
-            <div><b className="text-amber-300">R</b> Ruler/LOS · <b className="text-amber-300">F</b> Follow Live · <b className="text-amber-300">L</b> Threat LOS</div>
-            <div><b className="text-amber-300">S</b> Rings · <b className="text-amber-300">T</b> Topo · <b className="text-amber-300">G</b> Grid · <b className="text-amber-300">0</b> Fit</div>
+            <div><b className="text-amber-300">R</b> {translate('Ruler/LOS ·')} <b className="text-amber-300">F</b> {translate('Follow Live ·')} <b className="text-amber-300">L</b> {translate('Threat LOS')}</div>
+            <div><b className="text-amber-300">S</b> {translate('Rings ·')} <b className="text-amber-300">T</b> {translate('Topo ·')} <b className="text-amber-300">G</b> {translate('Grid ·')} <b className="text-amber-300">0</b> {translate('Fit')}</div>
           </div>
         </div>
       )}
@@ -3328,12 +3330,12 @@ export const TacticalMapCanvas: React.FC = () => {
                 <Target className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {isSam
-                    ? 'Guide POI (Radars)'
+                    ? translate('Guide Accurate POI (Radars First)')
                     : isAfWithAA
-                      ? `Guide Airfield AA (${ctxGuided.subs?.length})`
+                      ? `${translate('Guide POI')} (${translate('Airfield')} AA · ${ctxGuided.subs?.length})`
                       : isBaseWithAA
-                        ? `Guide POI (+${ctxGuided.subs?.length} AA)`
-                        : 'Guide POI'}
+                        ? `${translate('Guide POI')} (+${ctxGuided.subs?.length} AA)`
+                        : translate('Guide POI')}
                 </span>
               </button>
             );
@@ -3350,7 +3352,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 }}
                 className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer font-semibold text-cyan-300"
               >
-                24× Blueprint
+                {translate('Inspect & 24× Blueprint')}
               </button>
               <button
                 onClick={() => {
@@ -3359,7 +3361,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 }}
                 className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
               >
-                {killedSet.has(ctxMenu.targetKey) ? 'Restore Site' : 'Mark Destroyed'}
+                {killedSet.has(ctxMenu.targetKey) ? translate('Restore Active Site') : translate('Mark Site Destroyed')}
               </button>
               <div className="my-1 border-t border-slate-700" />
             </>
@@ -3372,7 +3374,7 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
           >
-            Ruler / LOS Here
+            {translate('Measure LOS From Here')}
           </button>
           <button
             onClick={() => {
@@ -3387,10 +3389,10 @@ export const TacticalMapCanvas: React.FC = () => {
               }).then((res) => {
                 if (res) {
                   addToast({
-                    title: `${res.grid}-KP${res.kp} · Elev ${Math.round(res.elevM)} m`,
+                    title: translate('{grid}-KP{kp} · Elev {alt} m', { grid: res.grid, kp: res.kp, alt: Math.round(res.elevM) }),
                     message: res.exposedBy?.length
-                      ? `Exposed @ ${Math.round(ui.layers.losAltM)}m to: ${res.exposedBy.slice(0, 2).join(', ')}`
-                      : `Clear / Masked @ ${Math.round(ui.layers.losAltM)}m (nearest: ${res.nearestThreat ?? 'none'} ${res.nearestThreatKm ?? 0}km)`,
+                      ? translate('Exposed @ {alt}m to: {sites}', { alt: Math.round(ui.layers.losAltM), sites: res.exposedBy.slice(0, 2).join(', ') })
+                      : translate('Clear / Masked @ {alt}m (nearest: {site} {dist}km)', { alt: Math.round(ui.layers.losAltM), site: res.nearestThreat ?? translate('None'), dist: res.nearestThreatKm ?? 0 }),
                     level: res.inShorad ? 'error' : res.lrSamLosCount > 0 ? 'warn' : 'success',
                   });
                 }
@@ -3399,24 +3401,24 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
           >
-            Probe Threat LOS
+            {translate('Probe Elev & Threat LOS')}
           </button>
           <button
             onClick={() => {
               const g = formatGridKeypad(ctxMenu.wx, ctxMenu.wz, assets.minKm, assets.spanKm);
               void navigator.clipboard?.writeText(`${g.full} (${ctxMenu.wx.toFixed(2)}, ${ctxMenu.wz.toFixed(2)} km)`);
-              addToast({ title: 'Copied Grid-KP', message: g.full, level: 'info' });
+              addToast({ title: translate('Copied Grid-KP'), message: g.full, level: 'info' });
               setCtxMenu(null);
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
           >
-            Copy Grid-KP
+            {translate('Copy WT Grid-KP')}
           </button>
           <button
             onClick={() => { setCamera(0, 0, 1.05); setCtxMenu(null); }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer text-slate-400"
           >
-            Reset View (0)
+            {translate('Reset View (0)')}
           </button>
         </div>
       )}
@@ -3471,19 +3473,23 @@ export const TacticalMapCanvas: React.FC = () => {
             {cursorGrid ? `${cursorGrid.full} (${keypadLabel(cursorGrid.kp)})` : '---'}
           </span>
           {cursorElevM !== null && (
-            <span className="text-emerald-300 font-bold">Elev {Math.round(cursorElevM)}m</span>
+            <span className="text-emerald-300 font-bold">{translate('Elev')} {Math.round(cursorElevM)}m</span>
           )}
           <span className="hidden sm:inline">
             X {cursorWorld ? cursorWorld.x.toFixed(1) : '0.0'} · Z {cursorWorld ? cursorWorld.z.toFixed(1) : '0.0'} km
           </span>
           <span className="text-amber-300">{ui.camera.zoom.toFixed(1)}×</span>
           {ui.camera.zoom >= 14 && (
-            <span className="text-emerald-300 font-semibold">PAD BLUEPRINT</span>
+            <span className="text-emerald-300 font-semibold">{translate('PAD BLUEPRINT')}</span>
           )}
         </div>
-        {hovered && (
+        {hovered ? (
           <div className="text-slate-300 truncate max-w-sm">
             {hovered.item.title}
+          </div>
+        ) : (
+          <div className="hidden md:block text-slate-400 truncate max-w-sm">
+            {translate('Right-click menu · R Ruler/LOS · L Threat LOS')}
           </div>
         )}
       </div>

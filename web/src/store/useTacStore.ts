@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import { create } from 'zustand';
 import type {
   ActiveViewType,
@@ -469,8 +470,8 @@ export const useTacStore = create<TacStore>((set, get) => ({
           } else if (msg.type === 'replay_indexed') {
             const p = (msg.payload ?? {}) as { fileName?: string; mapLabel?: string; id?: string; aiStatus?: string };
             get().addToast({
-              title: p.aiStatus === 'pending' ? 'New Replay Queued for AI' : 'New Replay Indexed',
-              message: p.fileName ? `${p.fileName}${p.mapLabel ? ` (${p.mapLabel})` : ''}` : 'Replay detected & indexed',
+              title: p.aiStatus === 'pending' ? translate('New Replay Queued for AI') : translate('New Replay Indexed'),
+              message: p.fileName ? `${p.fileName}${p.mapLabel ? ` (${p.mapLabel})` : ''}` : translate('Replay detected & indexed'),
               level: 'success',
             });
             void get().fetchReplays();
@@ -484,8 +485,8 @@ export const useTacStore = create<TacStore>((set, get) => ({
           } else if (msg.type === 'ai_analysis_ready') {
             const p = (msg.payload ?? {}) as { replayId?: string; mapLabel?: string; grade?: string; headline?: string };
             get().addToast({
-              title: `AI Debrief Ready${p.grade ? ` [${p.grade}]` : ''}`,
-              message: p.headline || p.mapLabel || 'Replay debrief published via MCP',
+              title: `${translate('AI Debrief Ready')}${p.grade ? ` [${p.grade}]` : ''}`,
+              message: p.headline || p.mapLabel || translate('Replay debrief published via MCP'),
               level: 'success',
             });
             void get().fetchReplays();
@@ -1053,8 +1054,8 @@ export const useTacStore = create<TacStore>((set, get) => ({
       });
     } catch (err) {
       get().addToast({
-        title: 'Failed to Load Replay',
-        message: err instanceof Error ? err.message : 'Unable to fetch replay',
+        title: translate('Failed to Load Replay'),
+        message: err instanceof Error ? err.message : translate('Unable to fetch replay'),
         level: 'error',
       });
     } finally {
@@ -1107,8 +1108,8 @@ export const useTacStore = create<TacStore>((set, get) => ({
         }));
       }
       get().addToast({
-        title: 'Replay Decoded',
-        message: `Carved full telemetry & weapon stats for ${id}`,
+        title: translate('Replay Decoded'),
+        message: translate('Carved full telemetry & weapon stats for {id}', { id }),
         level: 'success',
       });
       await get().fetchReplays();
@@ -1117,8 +1118,8 @@ export const useTacStore = create<TacStore>((set, get) => ({
       }
     } catch (err) {
       get().addToast({
-        title: 'Decode Failed',
-        message: err instanceof Error ? err.message : 'Error decoding .wrpl',
+        title: translate('Decode Failed'),
+        message: err instanceof Error ? err.message : translate('Error decoding .wrpl'),
         level: 'error',
       });
     } finally {
@@ -1133,8 +1134,8 @@ export const useTacStore = create<TacStore>((set, get) => ({
       if (res.ok) {
         await get().fetchReplays();
         get().addToast({
-          title: 'Replay Folder Scanned',
-          message: `Indexed ${get().replays.length} replay(s)`,
+          title: translate('Replay Folder Scanned'),
+          message: translate('Indexed {count} replay(s)', { count: get().replays.length }),
           level: 'info',
         });
       }

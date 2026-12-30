@@ -1,3 +1,4 @@
+import { translate, languages, setLanguage, useLanguage, type Message, type Language } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
@@ -16,7 +17,7 @@ import { useTacStore } from '../store/useTacStore';
 import type { ActiveViewType, ThemeType } from '../types';
 import { CopilotIcon, McpLinkIcon } from './ui/TacIcons';
 
-const NAV_ITEMS: { id: ActiveViewType; label: string; short: string; icon: React.ReactNode }[] = [
+const NAV_ITEMS: { id: ActiveViewType; label: Message; short: Message; icon: React.ReactNode }[] = [
   { id: 'tactical', label: 'Tactical Map', short: 'Map', icon: <MapIcon className="w-3.5 h-3.5" /> },
   { id: 'replay', label: 'Replay Studio', short: 'Replay', icon: <PlaySquare className="w-3.5 h-3.5" /> },
   { id: 'library', label: 'Match Library', short: 'Library', icon: <FolderGit2 className="w-3.5 h-3.5" /> },
@@ -24,13 +25,14 @@ const NAV_ITEMS: { id: ActiveViewType; label: string; short: string; icon: React
   { id: 'live', label: 'Live 8111', short: 'Live', icon: <Radio className="w-3.5 h-3.5" /> },
 ];
 
-const THEMES: { id: ThemeType; label: string }[] = [
+const THEMES: { id: ThemeType; label: Message }[] = [
   { id: 'tacview', label: 'Tacview' },
   { id: 'dark', label: 'Dark' },
   { id: 'light', label: 'Light' },
 ];
 
 export const TopBar: React.FC = () => {
+  const language = useLanguage();
   const activeView = useTacStore((s) => s.ui.activeView);
   const theme = useTacStore((s) => s.ui.theme);
   const wsConnected = useTacStore((s) => s.wsConnected);
@@ -60,7 +62,7 @@ export const TopBar: React.FC = () => {
 
   return (
     <header
-      className="h-12 shrink-0 px-3 flex items-center justify-between gap-2 border-b select-none z-30"
+      className="min-h-12 py-1 flex-wrap shrink-0 px-3 flex items-center justify-between gap-2 border-b select-none z-30"
       style={{
         backgroundColor: 'var(--panel)',
         borderColor: 'var(--border)',
@@ -106,6 +108,7 @@ export const TopBar: React.FC = () => {
             return (
               <button
                 key={item.id}
+                title={translate(item.label)}
                 onClick={() => setView(item.id)}
                 className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap"
                 style={{
@@ -115,8 +118,8 @@ export const TopBar: React.FC = () => {
                 }}
               >
                 {item.icon}
-                <span className="hidden 2xl:inline">{item.label}</span>
-                <span className="2xl:hidden">{item.short}</span>
+                <span className="hidden 2xl:inline">{translate(item.label)}</span>
+                <span className="2xl:hidden">{translate(item.short)}</span>
               </button>
             );
           })}
@@ -124,16 +127,16 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* Right: Status Pills + Theme + MCP Setup */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
         {/* WT Port 8111 Indicator */}
         <button
           onClick={() => setView('live')}
           title={
             live.connected
               ? live.inMatch
-                ? `WT 8111 Live: ${live.detectedMapId || 'In Match'} (${Math.round(live.altM)}m)`
-                : 'War Thunder Port 8111 Connected (Hangar)'
-              : 'War Thunder Port 8111 Offline'
+                ? translate('WT 8111 Live: {map} ({alt}m)', { map: live.detectedMapId || translate('In Match'), alt: Math.round(live.altM) })
+                : translate('War Thunder Port 8111 Connected (Hangar)')
+              : translate('War Thunder Port 8111 Offline')
           }
           className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
           style={{
@@ -154,13 +157,13 @@ export const TopBar: React.FC = () => {
           />
           <span>8111</span>
           <span className="opacity-75">
-            {live.inMatch ? 'IN-MATCH' : live.connected ? 'HANGAR' : 'OFF'}
+            {live.inMatch ? translate('IN-MATCH') : live.connected ? translate('HANGAR') : translate('OFF')}
           </span>
         </button>
 
         {/* Replay Auto-Watcher / WS Sync Indicator */}
         <div
-          title={wsConnected ? 'WebSocket Sync + Replay Auto-Watcher Active' : 'WebSocket Reconnecting...'}
+          title={wsConnected ? translate('WebSocket Sync + Replay Auto-Watcher Active') : translate('WebSocket Reconnecting...')}
           className="hidden 2xl:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac"
           style={{
             backgroundColor: 'var(--surface)',
@@ -169,7 +172,7 @@ export const TopBar: React.FC = () => {
           }}
         >
           <Activity className={`w-3 h-3 ${wsConnected ? '' : 'animate-spin'}`} />
-          <span>{wsConnected ? 'WATCHER LIVE' : 'SYNCING'}</span>
+          <span>{wsConnected ? translate('WATCHER LIVE') : translate('SYNCING')}</span>
         </div>
 
         {/* Multi-Device Camera/View Sync Mode */}
@@ -191,6 +194,19 @@ export const TopBar: React.FC = () => {
           <span>{deviceSyncMode === 'independent' ? 'Solo' : 'Sync'}</span>
         </button>
 
+        <select
+          aria-label={translate('Language')}
+          title={translate('Language')}
+          value={language}
+          onChange={(event) => setLanguage(event.target.value as Language)}
+          className="rounded-md border px-1 py-1 text-xs cursor-pointer"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+        >
+          {Object.entries(languages).map(([code, name]) => (
+            <option key={code} value={code} lang={code}>{name}</option>
+          ))}
+        </select>
+
         {/* Theme Switcher */}
         <div
           className="hidden xl:flex items-center rounded-md border p-0.5 text-[11px]"
@@ -211,7 +227,7 @@ export const TopBar: React.FC = () => {
                   color: active ? 'var(--accent)' : 'var(--muted)',
                 }}
               >
-                {t.label}
+                {translate(t.label)}
               </button>
             );
           })}
@@ -260,8 +276,8 @@ export const TopBar: React.FC = () => {
           onClick={() => openMcpModal('mcp')}
           title={
             latestMcp
-              ? `MCP Server (${mcpLog.length} calls) — Last: ${latestMcp.tool}`
-              : 'Connect AI agents on this PC or LAN via MCP'
+              ? translate('Last MCP call: {tool} — {summary}', { tool: latestMcp.tool, summary: latestMcp.summary })
+              : translate('Setup MCP')
           }
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-bold cursor-pointer transition hover:brightness-110 ${
             mcpPulsing ? 'ring-1 ring-cyan-400/70' : ''

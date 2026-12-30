@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
@@ -127,7 +128,7 @@ export const McpSetupModal: React.FC = () => {
   const snippets: Record<Exclude<ClientTab, 'endpoints'>, { file: string; desc: string; code: string }> = {
     antigravity: {
       file: '~/.gemini/antigravity/mcp_config.json',
-      desc: 'Add to Antigravity mcp_config.json',
+      desc: translate('Add WT-TAC Streamable HTTP MCP endpoint to Antigravity mcp_config.json:'),
       code: JSON.stringify(
         {
           mcpServers: {
@@ -141,8 +142,8 @@ export const McpSetupModal: React.FC = () => {
       ),
     },
     claude: {
-      file: 'CLI or .mcp.json',
-      desc: 'Run via Claude Code CLI or add to .mcp.json',
+      file: translate('CLI or project .mcp.json'),
+      desc: translate('Register with Claude Code CLI or drop into your workspace .mcp.json:'),
       code: `# CLI:\nclaude mcp add --transport http wt-tac ${targetMcpUrl}\n\n# Or .mcp.json:\n${JSON.stringify(
         {
           mcpServers: {
@@ -158,7 +159,7 @@ export const McpSetupModal: React.FC = () => {
     },
     codex: {
       file: '~/.codex/config.toml',
-      desc: 'Add to OpenAI Codex config.toml',
+      desc: translate('Add WT-TAC MCP server block to OpenAI Codex config.toml:'),
       code: `[mcp_servers.wt_tac]\nurl = "${targetMcpUrl}"`,
     },
   };

@@ -1,3 +1,4 @@
+import { translate, type Message, categoryLabel } from '../../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -213,7 +214,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
   const [tags, setTags] = useState<ProjectedTag[]>([]);
-  const [terrainStatus, setTerrainStatus] = useState<string>('');
+  const [terrainStatus, setTerrainStatus] = useState<Message | 'DEM' | ''>('');
   const [webglError, setWebglError] = useState<string | null>(null);
 
   // Latest props ref for 60fps animation loop without recreating WebGL context
@@ -244,7 +245,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
         powerPreference: 'high-performance',
       });
     } catch (err) {
-      setWebglError(err instanceof Error ? err.message : 'WebGL initialization failed');
+      setWebglError(err instanceof Error ? err.message : translate('WebGL initialization failed'));
       return;
     }
 
@@ -615,7 +616,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
               spanKm,
               elevM,
             };
-            setTerrainStatus(`16-bit DEM · ${elevScale}×`);
+            setTerrainStatus('DEM');
           }
         } else {
           setTerrainStatus('4K Tactical Surface');
@@ -930,7 +931,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
           isActive || isSelected
             ? {
                 key: `death_${idx}`,
-                text: `✕ DEATH #${idx + 1} (${d.cat})`,
+                text: translate('✕ DEATH #{index} ({cat})', { index: idx + 1, cat: categoryLabel(d.cat) }),
                 sub: `${d.timeFmt} · ${Math.round(d.altM)}m`,
                 color: '#fb7185',
                 isSelected,
@@ -1281,7 +1282,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
                 sub:
                   sample.phase === 'flight'
                     ? `${altBit} · ${traj.slantRangeKm.toFixed(1)}km`
-                    : `${traj.slantRangeKm.toFixed(1)}km HIT`,
+                    : translate('{dist}km HIT', { dist: traj.slantRangeKm.toFixed(1) }),
                 color: col,
                 isSelected: isSelMun,
                 entity: { kind: 'munition', trajectory: traj },
@@ -1361,7 +1362,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
           hitRadiusPx: 26,
           _tag: {
             key: `nuke_${idx}`,
-            text: `☢ NUKE ${nb.killer} (${nb.kills}k)`,
+            text: translate('☢ NUKE {pilot} ({count}k)', { pilot: nb.killer, count: nb.kills }),
             sub: nb.timeFmt,
             color: '#facc15',
             entity: { kind: 'nuke', nuke: nb, index: idx + 1 },
@@ -1444,7 +1445,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
   if (webglError) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-slate-950 text-rose-300 text-xs p-6 text-center">
-        3D Tacview WebGL unavailable: {webglError}
+        {translate('3D Tacview WebGL unavailable:')} {webglError}
       </div>
     );
   }
@@ -1500,8 +1501,8 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
       >
         <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
         <span className="font-bold shrink-0">3D · {cameraMode.toUpperCase()}</span>
-        {terrainStatus && <span className="text-slate-400 truncate">· {terrainStatus}</span>}
-        <span className="text-slate-500 hidden 2xl:inline shrink-0">· Drag Orbit · Click Unit</span>
+        {terrainStatus && <span className="text-slate-400 truncate">· {terrainStatus === 'DEM' ? `16-bit DEM · ${elevScale}×` : translate(terrainStatus)}</span>}
+        <span className="text-slate-500 hidden 2xl:inline shrink-0">{translate('· Drag Orbit · Click Unit')}</span>
       </div>
     </div>
   );

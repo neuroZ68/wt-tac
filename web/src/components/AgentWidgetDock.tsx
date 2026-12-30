@@ -1,3 +1,4 @@
+import { translate, type Message } from '../i18n';
 import React from 'react';
 import { Trash2 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
@@ -93,7 +94,7 @@ const WidgetBody: React.FC<{ widget: CustomWidget }> = ({ widget }) => {
     };
     const pts: ChartPoint[] = obj.series ?? obj.points ?? obj.items ?? (Array.isArray(data) ? (data as ChartPoint[]) : []);
     if (pts.length === 0) {
-      return <div className="text-[11px]" style={{ color: 'var(--muted)' }}>No chart data</div>;
+      return <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{translate('No chart data')}</div>;
     }
     const maxVal = Math.max(1, ...pts.map((p) => Number(p.value) || 0));
     const isLine = obj.kind === 'line';
@@ -255,7 +256,7 @@ const WidgetBody: React.FC<{ widget: CustomWidget }> = ({ widget }) => {
   );
 };
 
-const TYPE_BADGES: Record<string, string> = {
+const TYPE_BADGES: Record<string, Message> = {
   kpi_grid: 'KPIs',
   chart: 'Chart',
   table: 'Table',
@@ -278,15 +279,15 @@ export const AgentWidgetDock: React.FC<{ placementFilter?: string }> = ({ placem
       >
         <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text)' }}>
           <TacIntelIcon className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          <span>Agent Widgets</span>
+          <span>{translate('Agent Widget Dock')}</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span>None</span>
+          <span>{translate('None')}</span>
           <InfoTip
-            title="Agent Widget Dock"
+            title={translate('Agent Widget Dock')}
             content={
               <>
-                External AI agents push live KPIs, charts, clickable tables &amp; coaching briefs here via{' '}
+                {translate('AI agents can push live KPIs, charts, clickable tables, and coaching briefings here via')}{' '}
                 <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>ui_upsert_widget</code>.
               </>
             }
@@ -299,13 +300,13 @@ export const AgentWidgetDock: React.FC<{ placementFilter?: string }> = ({ placem
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between text-[10px] px-0.5" style={{ color: 'var(--muted)' }}>
-        <span className="uppercase tracking-wider font-semibold">Agent Widgets ({widgets.length})</span>
+        <span className="uppercase tracking-wider font-semibold">{translate('Agent Widgets (')}{widgets.length})</span>
         <button
           onClick={() => clearAllWidgets()}
           className="inline-flex items-center gap-1 text-rose-400 hover:underline cursor-pointer font-semibold"
         >
           <Trash2 className="w-3 h-3" />
-          <span>Clear All</span>
+          <span>{translate('Clear All')}</span>
         </button>
       </div>
       {widgets.map((w) => (
@@ -323,7 +324,7 @@ export const AgentWidgetDock: React.FC<{ placementFilter?: string }> = ({ placem
               className="text-[9px] uppercase font-mono-tac px-1.5 py-0.5 rounded"
               style={{ backgroundColor: 'var(--surface-2)', color: 'var(--muted)' }}
             >
-              {TYPE_BADGES[w.type] ?? w.type}
+              {TYPE_BADGES[w.type] ? translate(TYPE_BADGES[w.type]) : w.type}
             </span>
           </div>
           <WidgetBody widget={w} />

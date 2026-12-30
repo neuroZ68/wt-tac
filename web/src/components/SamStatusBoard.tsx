@@ -1,3 +1,4 @@
+import { translate } from '../i18n';
 import React, { useMemo } from 'react';
 import { Flame, ShieldAlert, Skull, Target, X } from 'lucide-react';
 import { InfoTip } from './ui/InfoTip';
@@ -19,15 +20,15 @@ const STATUS_RANK: Record<string, number> = {
 function badgeForStatus(status: string) {
   switch (status) {
     case 'hot':
-      return { lbl: 'HOT', bg: 'rgba(239,68,68,0.24)', border: '#ef4444', color: '#fecaca' };
+      return { lbl: translate('HOT'), bg: 'rgba(239,68,68,0.24)', border: '#ef4444', color: '#fecaca' };
     case 'alive':
-      return { lbl: 'LIVE', bg: 'rgba(16,185,129,0.2)', border: '#10b981', color: '#a7f3d0' };
+      return { lbl: translate('LIVE'), bg: 'rgba(16,185,129,0.2)', border: '#10b981', color: '#a7f3d0' };
     case 'degraded':
-      return { lbl: 'DMG', bg: 'rgba(245,158,11,0.2)', border: '#f59e0b', color: '#fde68a' };
+      return { lbl: translate('DMG'), bg: 'rgba(245,158,11,0.2)', border: '#f59e0b', color: '#fde68a' };
     case 'dead':
-      return { lbl: 'DEAD', bg: 'rgba(71,85,105,0.3)', border: '#64748b', color: '#94a3b8' };
+      return { lbl: translate('DEAD'), bg: 'rgba(71,85,105,0.3)', border: '#64748b', color: '#94a3b8' };
     default:
-      return { lbl: 'UNCONF', bg: 'rgba(15,23,42,0.8)', border: 'rgba(100,116,139,0.45)', color: '#94a3b8' };
+      return { lbl: translate('UNCONF'), bg: 'rgba(15,23,42,0.8)', border: 'rgba(100,116,139,0.45)', color: '#94a3b8' };
   }
 }
 
@@ -97,16 +98,16 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-300">
           <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
-          <span>Enemy SAMs ({rows.length})</span>
+          <span>{translate('Enemy SAM Liveness (')}{rows.length})</span>
           <InfoTip
             title="SAM Liveness Key"
             content={
               <div className="space-y-0.5 text-[10.5px]">
-                <div><b className="text-red-400">HOT</b> — Confirmed recent kills or intercepts</div>
-                <div><b className="text-emerald-400">LIVE</b> — Active emitter or spotted</div>
-                <div><b className="text-amber-300">DMG</b> — Partial radars destroyed</div>
-                <div><b className="text-slate-300">DEAD</b> — All radars or site destroyed</div>
-                <div><b className="text-slate-400">UNCONF</b> — No recent contact</div>
+                <div><b className="text-red-400">{translate('HOT')}</b> — Confirmed recent kills or intercepts</div>
+                <div><b className="text-emerald-400">{translate('LIVE')}</b> — Active emitter or spotted</div>
+                <div><b className="text-amber-300">{translate('DMG')}</b> — Partial radars destroyed</div>
+                <div><b className="text-slate-300">{translate('DEAD')}</b> — All radars or site destroyed</div>
+                <div><b className="text-slate-400">{translate('UNCONF')}</b> — No recent contact</div>
                 <div><b className="text-orange-300">(N?)</b> — Unattributed teammate radar kills</div>
               </div>
             }
@@ -225,7 +226,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   onClick={() => startPoiGuide(site.key)}
-                  title={`Guide accurate POI on ${site.lbl} (Radars First)`}
+                  title={translate('Guide accurate POI on {site} (Radars First)', { site: site.lbl })}
                   className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded border font-bold cursor-pointer hover:brightness-125"
                   style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
                 >
@@ -234,7 +235,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
                 </button>
                 <button
                   onClick={() => toggleKilled(site.key)}
-                  title={manualDead ? 'Restore active' : 'Mark site destroyed'}
+                  title={manualDead ? translate('Restore active') : translate('Mark site destroyed')}
                   className="p-1 rounded border cursor-pointer hover:brightness-125"
                   style={{
                     backgroundColor: manualDead ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',

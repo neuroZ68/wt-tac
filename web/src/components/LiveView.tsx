@@ -1,3 +1,4 @@
+import { translate, useLanguage } from '../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Compass,
@@ -20,6 +21,7 @@ import { useTacStore } from '../store/useTacStore';
 import type { LiveLogStatus } from '../types';
 import { classifyLiveObj, isAirCategory, isShipCategory, isWarehouseCategory, liveUnitDisplayName } from '../utils/liveSymbols';
 import { compassHeading, formatGridKeypad } from '../utils/tactical';
+import { InfoTip } from './ui/InfoTip';
 
 function formatBytesCompact(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -39,7 +41,6 @@ function formatSessionTime(ms: number): string {
     minute: '2-digit',
   });
 }
-import { InfoTip } from './ui/InfoTip';
 
 function formatMatchClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -54,6 +55,7 @@ function oppositeCardinal(card?: string): string {
 }
 
 export const LiveView: React.FC = () => {
+  const language = useLanguage();
   const live = useTacStore((s) => s.live);
   const fetchLive = useTacStore((s) => s.fetchLive);
   const setView = useTacStore((s) => s.setView);
@@ -205,12 +207,12 @@ export const LiveView: React.FC = () => {
   const enemyTargets = useMemo(() => {
     if (!live.inMatch || !live.objects) return [];
     const groups: { key: string; title: string; items: { title: string; tag: string; color: string; brg: number; rng: number; grid: string; x: number; z: number }[] }[] = [
-      { key: 'air', title: 'Aircraft', items: [] },
-      { key: 'ship', title: 'Warships', items: [] },
-      { key: 'aa', title: 'AA & SAMs', items: [] },
-      { key: 'warehouse', title: 'Warehouses', items: [] },
-      { key: 'stronghold', title: 'Strongholds', items: [] },
-      { key: 'armor', title: 'Armor & Ground', items: [] },
+      { key: 'air', title: translate('Enemy Aircraft'), items: [] },
+      { key: 'ship', title: translate('Enemy Warships & Carriers'), items: [] },
+      { key: 'aa', title: translate('Enemy AA / SAM & Radars'), items: [] },
+      { key: 'warehouse', title: translate('Enemy Warehouses (Fuel / Ammo / Tank)'), items: [] },
+      { key: 'stronghold', title: translate('Enemy Strongholds & Bases'), items: [] },
+      { key: 'armor', title: translate('Enemy Armor, Artillery & Convoys'), items: [] },
     ];
     const mapByKey = Object.fromEntries(groups.map((g) => [g.key, g]));
 
@@ -249,7 +251,7 @@ export const LiveView: React.FC = () => {
       grp.items.sort((a, b) => a.rng - b.rng);
     }
     return groups.filter((g) => g.items.length > 0);
-  }, [live]);
+  }, [live, language]);
 
   return (
     <div className="flex-1 overflow-y-auto p-4 lg:p-6 flex flex-col items-center">
@@ -275,7 +277,7 @@ export const LiveView: React.FC = () => {
             </div>
             <div>
               <h1 className="text-base font-extrabold flex items-center gap-2 flex-wrap">
-                <span>Live 8111</span>
+                <span>{translate('Live 8111')}</span>
                 <span
                   className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-tac font-bold border"
                   style={{
@@ -284,15 +286,22 @@ export const LiveView: React.FC = () => {
                     color: live.inMatch ? 'var(--accent-2)' : 'var(--muted)',
                   }}
                 >
-                  {live.inMatch ? 'IN MATCH' : live.connected ? 'HANGAR' : 'OFFLINE'}
+                  {live.inMatch ? translate('IN-MATCH') : live.connected ? translate('HANGAR') : translate('OFF')}
                 </span>
                 <InfoTip
-                  title="How Live 8111 Works"
+                  title={translate('How to Enable Live 8111 Cockpit & Map Overlay')}
                   content={
                     <ol className="list-decimal list-inside space-y-1 text-[10.5px]">
-                      <li>Launch War Thunder (exposes telemetry on local port <code className="font-mono-tac">8111</code> automatically).</li>
-                      <li>Join any match — WT-TAC auto-detects map, Mirror variant, and team side.</li>
-                      <li>Aircraft, SAMs, warehouses, strongholds, ships, and live SPI render in real time.</li>
+                      <li>
+                        {translate('Launch War Thunder on this machine (exposes local tactical telemetry on port')}{' '}
+                        <code className="font-mono-tac">8111</code> {translate('automatically).')}
+                      </li>
+                      <li>
+                        {translate('Join any Nuclear Escalation, Air RB, Ground, or Naval match — WT-TAC auto-detects the map, Mirror variant, and team side.')}
+                      </li>
+                      <li>
+                        {translate('All aircraft, AA/SAM, radars, fuel/ammo/tank warehouses, strongholds, warships, and armor render with distinct military vector symbols.')}
+                      </li>
                     </ol>
                   }
                 />
@@ -312,17 +321,13 @@ export const LiveView: React.FC = () => {
                   </span>
                 )}
               </h1>
-              <div className="flex items-center gap-2 text-[11px] font-mono-tac mt-0.5" style={{ color: 'var(--muted)' }}>
-                {live.inMatch ? (
-                  <>
-                    <span>{live.objects?.length ?? 0} tracks</span>
-                    <span>·</span>
-                    <span>Sync {ui.layers.liveAutoSync !== false ? 'ON' : 'OFF'}</span>
-                  </>
-                ) : (
-                  <span>127.0.0.1:8111</span>
-                )}
-              </div>
+              <p className="text-[11px] font-mono-tac mt-0.5" style={{ color: 'var(--muted)' }}>
+                {live.inMatch
+                  ? translate('CONNECTED · IN MATCH · {count} tracked objects · Auto-sync {sync}', { count: live.objects?.length ?? 0, sync: ui.layers.liveAutoSync !== false ? translate('ON') : translate('OFF') })
+                  : live.connected
+                    ? translate('CONNECTED (HANGAR) · Waiting for battle spawn')
+                    : translate('OFFLINE · Polling http://127.0.0.1:8111')}
+              </p>
             </div>
           </div>
 
@@ -332,7 +337,7 @@ export const LiveView: React.FC = () => {
             style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
           >
             <MapIcon className="w-4 h-4" />
-            <span>Open Map</span>
+            <span>{translate('Open Live AWACS Map')}</span>
           </button>
         </div>
 
@@ -362,31 +367,31 @@ export const LiveView: React.FC = () => {
                 <div className="flex items-center gap-2 flex-wrap">
                   <Target className="w-4 h-4" style={{ color: accent }} />
                   <span className="text-xs font-extrabold uppercase tracking-wide" style={{ color: accent }}>
-                    Live SPI · {spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)} km`}
+                    {translate('Live SPI Crosshair (')}{spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)} km`})
                   </span>
                   <span
                     className="px-2 py-0.5 rounded font-mono-tac text-[10px] font-bold uppercase"
                     style={{ backgroundColor: 'rgba(6, 12, 22, 0.78)', color: accent, border: `1px solid ${accent}` }}
                   >
                     {isDeadOn
-                      ? 'DEAD ON · <25m'
+                      ? translate('DEAD ON (<25m) · CLEAR TO RELEASE')
                       : isClose
-                        ? `NUDGE ${nudge} ${Math.round(spi.distM)}m`
+                        ? translate('CLOSE · NUDGE {dir} ~{dist}m', { dir: nudge, dist: Math.round(spi.distM) })
                         : isOffset
-                          ? `OFFSET ${nudge} ${Math.round(spi.distM)}m`
-                          : 'FREE SPI'}
+                          ? translate('OFFSET · RE-CLICK {dir} {dist}m', { dir: nudge, dist: Math.round(spi.distM) })
+                          : translate('FREE TERRAIN SPI')}
                   </span>
                 </div>
                 <div className="text-xs font-mono-tac" style={{ color: 'var(--text)' }}>
                   {spi.targetLabel ? (
                     <>
-                      <b>{spi.targetLabel}</b>
-                      {spi.subLabel && <> · <b className="text-amber-400">{spi.subLabel}</b></>}
-                      {' · '}<b style={{ color: accent }}>{Math.round(spi.distM)}m {spi.bearingCard || ''}</b>
+                      {translate('Target:')} <b>{spi.targetLabel}</b>
+                      {spi.subLabel && <> {translate('· Sub-Unit:')} <b className="text-amber-400">{spi.subLabel}</b></>}
+                      {' · '}{translate('Offset:')} <b style={{ color: accent }}>{Math.round(spi.distM)} m {spi.bearingCard || ''}</b>
                       {' '}(ΔE {spi.dxM >= 0 ? '+' : ''}{Math.round(spi.dxM)}m, ΔN {spi.dzM >= 0 ? '+' : ''}{Math.round(spi.dzM)}m)
                     </>
                   ) : (
-                    <>({spi.xKm.toFixed(3)}, {spi.zKm.toFixed(3)} km)</>
+                    <>{translate('Coords: (')}{spi.xKm.toFixed(3)}, {spi.zKm.toFixed(3)} km)</>
                   )}
                 </div>
               </div>
@@ -395,7 +400,7 @@ export const LiveView: React.FC = () => {
                 className="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:brightness-110 shrink-0"
                 style={{ backgroundColor: accent, color: '#040810' }}
               >
-                24× Pad →
+                {translate('Zoom 24× Pad Blueprint →')}
               </button>
             </div>
           );
@@ -411,13 +416,13 @@ export const LiveView: React.FC = () => {
             <div className="flex items-center gap-2.5 text-sm font-bold text-pink-200">
               <Crosshair className="w-4 h-4 text-pink-400" />
               <span>
-                BANDIT · {live.nearestBandit.icon} ·{' '}
+                {translate('NEAREST BANDIT (')}{live.nearestBandit.icon}): BRA{' '}
                 <span className="font-mono-tac text-white">{String(Math.round(live.nearestBandit.bearingDeg)).padStart(3, '0')}°</span> /{' '}
                 <span className="font-mono-tac text-white">{live.nearestBandit.rangeKm.toFixed(1)} km</span> · HDG{' '}
                 <span className="font-mono-tac text-white">{String(Math.round(live.nearestBandit.headingDeg)).padStart(3, '0')}°</span>
               </span>
             </div>
-            <span className="text-[11px] font-mono-tac text-pink-300">Focus →</span>
+            <span className="text-[11px] font-mono-tac text-pink-300">{translate('Click to focus on map →')}</span>
           </button>
         )}
 
@@ -428,20 +433,27 @@ export const LiveView: React.FC = () => {
           >
             <Radio className="w-7 h-7" style={{ color: 'var(--muted)' }} />
             <div className="flex items-center gap-1.5 text-sm font-bold">
-              <span>Waiting for War Thunder</span>
+              <span>{translate('War Thunder Port 8111 Offline')}</span>
               <InfoTip
-                title="Live 8111 Setup"
+                title={translate('How to Enable Live 8111 Cockpit & Map Overlay')}
                 content={
                   <ol className="list-decimal list-inside space-y-1 text-[10.5px]">
-                    <li>Launch War Thunder on this PC (exposes port <code className="font-mono-tac">8111</code> automatically).</li>
-                    <li>Join any Nuclear Escalation, Air RB, Ground, or Naval match — map, Mirror &amp; team auto-sync.</li>
-                    <li>All aircraft, SAMs, warehouses, strongholds, ships &amp; SPI plot live.</li>
+                    <li>
+                      {translate('Launch War Thunder on this machine (exposes local tactical telemetry on port')}{' '}
+                      <code className="font-mono-tac">8111</code> {translate('automatically).')}
+                    </li>
+                    <li>
+                      {translate('Join any Nuclear Escalation, Air RB, Ground, or Naval match — WT-TAC auto-detects the map, Mirror variant, and team side.')}
+                    </li>
+                    <li>
+                      {translate('All aircraft, AA/SAM, radars, fuel/ammo/tank warehouses, strongholds, warships, and armor render with distinct military vector symbols.')}
+                    </li>
                   </ol>
                 }
               />
             </div>
             <span className="text-[11px] font-mono-tac" style={{ color: 'var(--muted)' }}>
-              Polling 127.0.0.1:8111
+              {translate('OFFLINE · Polling http://127.0.0.1:8111')}
             </span>
           </div>
         ) : (
@@ -450,7 +462,7 @@ export const LiveView: React.FC = () => {
               <div className="p-3.5 rounded-xl border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] uppercase flex items-center gap-1" style={{ color: 'var(--muted)' }}>
                   <TrendingUp className="w-3.5 h-3.5 text-cyan-400" />
-                  Altitude
+                  {translate('Altitude')}
                 </div>
                 <div className="text-2xl font-extrabold font-mono-tac mt-1 text-cyan-300">
                   {Math.round(live.altM)} <span className="text-xs font-normal">m</span>
@@ -474,14 +486,14 @@ export const LiveView: React.FC = () => {
               <div className="p-3.5 rounded-xl border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] uppercase flex items-center gap-1" style={{ color: 'var(--muted)' }}>
                   <Compass className="w-3.5 h-3.5 text-sky-400" />
-                  Heading
+                  {translate('Heading')}
                 </div>
                 <div className="text-2xl font-extrabold font-mono-tac mt-1">
                   {String(Math.round(live.headingDeg)).padStart(3, '0')}°
                 </div>
               </div>
               <div className="p-3.5 rounded-xl border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
-                <div className="text-[11px] uppercase" style={{ color: 'var(--muted)' }}>Climb Rate</div>
+                <div className="text-[11px] uppercase" style={{ color: 'var(--muted)' }}>{translate('Climb Rate')}</div>
                 <div className="text-xl font-bold font-mono-tac mt-1">
                   {live.climbMs >= 0 ? '+' : ''}{live.climbMs.toFixed(1)} m/s
                 </div>
@@ -489,12 +501,12 @@ export const LiveView: React.FC = () => {
               <div className="p-3.5 rounded-xl border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
                 <div className="text-[11px] uppercase flex items-center gap-1" style={{ color: 'var(--muted)' }}>
                   <Fuel className="w-3.5 h-3.5 text-amber-400" />
-                  Fuel
+                  {translate('Fuel')}
                 </div>
                 <div className="text-xl font-bold font-mono-tac mt-1">{Math.round(live.fuelKg)} kg</div>
               </div>
               <div className="p-3.5 rounded-xl border col-span-2" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
-                <div className="text-[11px] uppercase" style={{ color: 'var(--muted)' }}>Ownship Grid &amp; Coords</div>
+                <div className="text-[11px] uppercase" style={{ color: 'var(--muted)' }}>{translate('Ownship Grid & Coords')}</div>
                 <div className="text-xl font-bold font-mono-tac mt-1 text-cyan-300">
                   {grid ? `${grid.full} · ` : ''}({live.playerXKm.toFixed(2)}, {live.playerZKm.toFixed(2)} km)
                 </div>
@@ -510,7 +522,7 @@ export const LiveView: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-400">
                     <ShieldAlert className="w-4 h-4 text-emerald-400" />
-                    <span>Enemy SAMs</span>
+                    <span>{translate('Live Enemy SAM Liveness Tracker')}</span>
                     <InfoTip
                       title="SAM Liveness Key"
                       content="HOT = confirmed kills/intercepts · LIVE = active/spotted · DMG = partial radars down · DEAD = destroyed · (N?) = unattributed teammate radar kills."
@@ -566,14 +578,14 @@ export const LiveView: React.FC = () => {
                   {samStatusList.map((ss) => {
                     const col =
                       ss.status === 'hot'
-                        ? { bdr: '#ef4444', bg: 'rgba(239,68,68,0.12)', lbl: 'HOT', txt: '#fecaca' }
+                        ? { bdr: '#ef4444', bg: 'rgba(239,68,68,0.12)', lbl: translate('HOT'), txt: '#fecaca' }
                         : ss.status === 'alive'
-                          ? { bdr: '#10b981', bg: 'rgba(16,185,129,0.12)', lbl: 'LIVE', txt: '#a7f3d0' }
+                          ? { bdr: '#10b981', bg: 'rgba(16,185,129,0.12)', lbl: translate('LIVE'), txt: '#a7f3d0' }
                           : ss.status === 'degraded'
-                            ? { bdr: '#f59e0b', bg: 'rgba(245,158,11,0.12)', lbl: 'DMG', txt: '#fde68a' }
+                            ? { bdr: '#f59e0b', bg: 'rgba(245,158,11,0.12)', lbl: translate('DMG'), txt: '#fde68a' }
                             : ss.status === 'dead'
-                              ? { bdr: '#475569', bg: 'rgba(30,41,59,0.55)', lbl: 'DEAD', txt: '#94a3b8' }
-                              : { bdr: 'var(--border)', bg: 'var(--surface)', lbl: 'UNCONF', txt: '#94a3b8' };
+                              ? { bdr: '#475569', bg: 'rgba(30,41,59,0.55)', lbl: translate('DEAD'), txt: '#94a3b8' }
+                              : { bdr: 'var(--border)', bg: 'var(--surface)', lbl: translate('UNCONF'), txt: '#94a3b8' };
                     return (
                       <div
                         key={ss.siteKey}
@@ -607,7 +619,7 @@ export const LiveView: React.FC = () => {
                           style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
                         >
                           <Target className="w-3 h-3" />
-                          <span>Guide POI →</span>
+                          <span>{translate('Guide POI →')}</span>
                         </button>
                       </div>
                     );
@@ -625,14 +637,14 @@ export const LiveView: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-400">
                     <Flame className="w-4 h-4 text-red-400" />
-                    <span>SAM Feed</span>
+                    <span>{translate('Live SAM Activity & Battle Feed (/hudmsg)')}</span>
                     <InfoTip
                       title="Live /hudmsg Attribution"
                       content="Tracks confirmed SAM air kills, missile intercepts, and radar destructions from War Thunder's live /hudmsg battle log."
                     />
                   </div>
                   <span className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
-                    {hotSamList.length} HOT · {live.hudFeed?.length ?? 0} events
+                    {hotSamList.length} {translate('HOT site(s) ·')} {live.hudFeed?.length ?? 0} {translate('SAM event(s)')}
                   </span>
                 </div>
 
@@ -651,7 +663,7 @@ export const LiveView: React.FC = () => {
                             {hs.siteLabel} <span className="font-mono-tac text-white">{hs.kills > 0 ? `☠${hs.kills}` : ''}{hs.intercepts > 0 ? ` ⚡${hs.intercepts}` : ''}</span>
                           </div>
                           <div className="text-[10px] font-mono-tac text-red-300/80">
-                            {hs.system} · {hs.confidence} conf{hs.lastVictim ? ` · Last: ${hs.lastVictim}` : ''}
+                            {hs.system} · {hs.confidence} {translate('conf')}{hs.lastVictim ? ` · Last: ${hs.lastVictim}` : ''}
                           </div>
                         </div>
                       </button>
@@ -665,7 +677,7 @@ export const LiveView: React.FC = () => {
                       const isKill = ev.kind === 'sam_kill_air';
                       const isDestroyed = ev.kind === 'sam_destroyed';
                       const badgeCol = isKill ? '#ef4444' : isDestroyed ? '#34d399' : '#facc15';
-                      const badgeLbl = isKill ? 'SAM KILL' : isDestroyed ? 'SAM DEAD' : 'INTERCEPT';
+                      const badgeLbl = isKill ? translate('SAM KILL') : isDestroyed ? translate('SAM DEAD') : translate('INTERCEPT');
                       const hotTarget = ev.siteKey ? live.hotSams?.[ev.siteKey] : undefined;
                       return (
                         <div

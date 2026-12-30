@@ -1,3 +1,4 @@
+import { translate, useLanguage } from './i18n';
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useTacStore } from './store/useTacStore';
@@ -13,6 +14,12 @@ import { AiCopilotPanel } from './components/AiCopilotPanel';
 import { UpdateModal } from './components/UpdateModal';
 
 export const App: React.FC = () => {
+  const language = useLanguage();
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.title = 'WT-TAC · ' + translate('AWACS Tactical & Replay Command Suite');
+  }, [language]);
+
   const init = useTacStore((s) => s.init);
   const activeView = useTacStore((s) => s.ui.activeView);
   const toasts = useTacStore((s) => s.toasts);
@@ -69,6 +76,7 @@ export const App: React.FC = () => {
                 {t.message && <div className="text-[11px] text-slate-300 mt-0.5">{t.message}</div>}
               </div>
               <button
+                aria-label={translate('Dismiss notification')}
                 onClick={() => dismissToast(t.id)}
                 className="p-0.5 rounded hover:bg-white/10 cursor-pointer text-slate-400"
               >
