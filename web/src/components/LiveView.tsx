@@ -1,8 +1,45 @@
-import React, { useEffect, useMemo } from 'react';
-import { Compass, Crosshair, Flame, Fuel, Gauge, Map as MapIcon, Radio, ShieldAlert, Target, TrendingUp } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Compass,
+  Crosshair,
+  Database,
+  Download,
+  Flame,
+  Fuel,
+  Gauge,
+  Map as MapIcon,
+  Pause,
+  Play,
+  Radio,
+  ShieldAlert,
+  Target,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
+import type { LiveLogStatus } from '../types';
 import { classifyLiveObj, isAirCategory, isShipCategory, isWarehouseCategory, liveUnitDisplayName } from '../utils/liveSymbols';
 import { compassHeading, formatGridKeypad } from '../utils/tactical';
+
+function formatBytesCompact(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatSessionTime(ms: number): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+import { InfoTip } from './ui/InfoTip';
 
 function formatMatchClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -26,14 +63,106 @@ export const LiveView: React.FC = () => {
   const startPoiGuide = useTacStore((s) => s.startPoiGuide);
   const toggleLayer = useTacStore((s) => s.toggleLayer);
   const ui = useTacStore((s) => s.ui);
+  const addToast = useTacStore((s) => s.addToast);
+
+  const [logStatus, setLogStatus] = useState<LiveLogStatus | null>(null);
+  const [maxMBInput, setMaxMBInput] = useState<string>('750');
+  const [savingLogCfg, setSavingLogCfg] = useState(false);
+
+  const fetchLogStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/live/logs');
+      if (!res.ok) return;
+      const data = (await res.json()) as LiveLogStatus;
+      setLogStatus(data);
+      setMaxMBInput((prev) => (prev === '' ? String(data.maxMB || 750) : prev));
+    } catch {
+      // ignore transient network errors
+    }
+  }, []);
 
   useEffect(() => {
     void fetchLive();
+    void fetchLogStatus().then(() => {
+      // sync input once on mount
+    });
     const id = window.setInterval(() => {
       void fetchLive();
     }, 1000);
-    return () => window.clearInterval(id);
-  }, [fetchLive]);
+    const logId = window.setInterval(() => {
+      void fetchLogStatus();
+    }, 5000);
+    return () => {
+      window.clearInterval(id);
+      window.clearInterval(logId);
+    };
+  }, [fetchLive, fetchLogStatus]);
+
+  useEffect(() => {
+    if (logStatus?.maxMB && document.activeElement?.id !== 'live-log-max-mb-input') {
+      setMaxMBInput(String(logStatus.maxMB));
+    }
+  }, [logStatus?.maxMB]);
+
+  const updateLogConfig = async (patch: { enabled?: boolean; maxMB?: number }) => {
+    setSavingLogCfg(true);
+    try {
+      const res = await fetch('/api/live/logs/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const msg = await res.text();
+        addToast({ title: 'Log Config Error', message: msg || `HTTP ${res.status}`, level: 'error' });
+        return;
+      }
+      const data = (await res.json()) as LiveLogStatus;
+      setLogStatus(data);
+      setMaxMBInput(String(data.maxMB));
+      addToast({
+        title: '8111 Logs Updated',
+        message: `${data.enabled ? 'Recording ON' : 'Recording PAUSED'} · Cap ${data.maxMB} MB`,
+        level: 'success',
+      });
+    } catch {
+      addToast({ title: 'Log Config Error', message: 'Failed to reach server', level: 'error' });
+    } finally {
+      setSavingLogCfg(false);
+    }
+  };
+
+  const handleSaveMaxMB = () => {
+    const parsed = parseInt(maxMBInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 10 || parsed > 51200) {
+      addToast({ title: 'Invalid Limit', message: 'Max storage must be between 10 and 51200 MB.', level: 'warn' });
+      return;
+    }
+    void updateLogConfig({ maxMB: parsed });
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/live/logs/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+      if (!res.ok) return;
+      const data = (await res.json()) as LiveLogStatus;
+      setLogStatus(data);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearAllLogs = async () => {
+    try {
+      const res = await fetch('/api/live/logs/clear', { method: 'POST' });
+      if (!res.ok) return;
+      const data = (await res.json()) as LiveLogStatus;
+      setLogStatus(data);
+      addToast({ title: '8111 Logs Cleared', message: 'Removed all saved telemetry sessions.', level: 'info' });
+    } catch {
+      // ignore
+    }
+  };
 
   const grid = live.inMatch
     ? formatGridKeypad(live.playerXKm, live.playerZKm, live.mapMinKm, live.mapSpanKm || 131.072)
@@ -76,12 +205,12 @@ export const LiveView: React.FC = () => {
   const enemyTargets = useMemo(() => {
     if (!live.inMatch || !live.objects) return [];
     const groups: { key: string; title: string; items: { title: string; tag: string; color: string; brg: number; rng: number; grid: string; x: number; z: number }[] }[] = [
-      { key: 'air', title: 'Enemy Aircraft', items: [] },
-      { key: 'ship', title: 'Enemy Warships & Carriers', items: [] },
-      { key: 'aa', title: 'Enemy AA / SAM & Radars', items: [] },
-      { key: 'warehouse', title: 'Enemy Warehouses (Fuel / Ammo / Tank)', items: [] },
-      { key: 'stronghold', title: 'Enemy Strongholds & Bases', items: [] },
-      { key: 'armor', title: 'Enemy Armor, Artillery & Convoys', items: [] },
+      { key: 'air', title: 'Aircraft', items: [] },
+      { key: 'ship', title: 'Warships', items: [] },
+      { key: 'aa', title: 'AA & SAMs', items: [] },
+      { key: 'warehouse', title: 'Warehouses', items: [] },
+      { key: 'stronghold', title: 'Strongholds', items: [] },
+      { key: 'armor', title: 'Armor & Ground', items: [] },
     ];
     const mapByKey = Object.fromEntries(groups.map((g) => [g.key, g]));
 
@@ -146,7 +275,27 @@ export const LiveView: React.FC = () => {
             </div>
             <div>
               <h1 className="text-base font-extrabold flex items-center gap-2 flex-wrap">
-                <span>War Thunder Port 8111 Live AWACS</span>
+                <span>Live 8111</span>
+                <span
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-tac font-bold border"
+                  style={{
+                    backgroundColor: live.inMatch ? 'rgba(57, 255, 136, 0.14)' : 'var(--surface)',
+                    borderColor: live.inMatch ? 'var(--accent-2)' : 'var(--border)',
+                    color: live.inMatch ? 'var(--accent-2)' : 'var(--muted)',
+                  }}
+                >
+                  {live.inMatch ? 'IN MATCH' : live.connected ? 'HANGAR' : 'OFFLINE'}
+                </span>
+                <InfoTip
+                  title="How Live 8111 Works"
+                  content={
+                    <ol className="list-decimal list-inside space-y-1 text-[10.5px]">
+                      <li>Launch War Thunder (exposes telemetry on local port <code className="font-mono-tac">8111</code> automatically).</li>
+                      <li>Join any match — WT-TAC auto-detects map, Mirror variant, and team side.</li>
+                      <li>Aircraft, SAMs, warehouses, strongholds, ships, and live SPI render in real time.</li>
+                    </ol>
+                  }
+                />
                 {live.inMatch && live.detectedMapName && (
                   <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-tac bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
                     {live.detectedMapName}
@@ -157,24 +306,33 @@ export const LiveView: React.FC = () => {
                     {live.playerCraft.replace(/_/g, '-')}
                   </span>
                 )}
+                {live.inMatch && live.resumedSession && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-tac bg-amber-500/20 border border-amber-400/50 text-amber-300 uppercase">
+                    RESUMED
+                  </span>
+                )}
               </h1>
-              <p className="text-xs font-mono-tac" style={{ color: 'var(--muted)' }}>
-                {live.inMatch
-                  ? `CONNECTED · IN MATCH · ${live.objects?.length ?? 0} tracked objects · Auto-sync ${ui.layers.liveAutoSync !== false ? 'ON' : 'OFF'}`
-                  : live.connected
-                    ? 'CONNECTED (HANGAR) · Waiting for battle spawn'
-                    : 'OFFLINE · Polling http://127.0.0.1:8111'}
-              </p>
+              <div className="flex items-center gap-2 text-[11px] font-mono-tac mt-0.5" style={{ color: 'var(--muted)' }}>
+                {live.inMatch ? (
+                  <>
+                    <span>{live.objects?.length ?? 0} tracks</span>
+                    <span>·</span>
+                    <span>Sync {ui.layers.liveAutoSync !== false ? 'ON' : 'OFF'}</span>
+                  </>
+                ) : (
+                  <span>127.0.0.1:8111</span>
+                )}
+              </div>
             </div>
           </div>
 
           <button
             onClick={() => openOnTacticalMap()}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer"
             style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
           >
             <MapIcon className="w-4 h-4" />
-            <span>Open Live AWACS Map</span>
+            <span>Open Map</span>
           </button>
         </div>
 
@@ -204,31 +362,31 @@ export const LiveView: React.FC = () => {
                 <div className="flex items-center gap-2 flex-wrap">
                   <Target className="w-4 h-4" style={{ color: accent }} />
                   <span className="text-xs font-extrabold uppercase tracking-wide" style={{ color: accent }}>
-                    Live SPI Crosshair ({spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)} km`})
+                    Live SPI · {spi.grid || `${spi.xKm.toFixed(2)}, ${spi.zKm.toFixed(2)} km`}
                   </span>
                   <span
                     className="px-2 py-0.5 rounded font-mono-tac text-[10px] font-bold uppercase"
                     style={{ backgroundColor: 'rgba(6, 12, 22, 0.78)', color: accent, border: `1px solid ${accent}` }}
                   >
                     {isDeadOn
-                      ? 'DEAD ON (<25m) · CLEAR TO RELEASE'
+                      ? 'DEAD ON · <25m'
                       : isClose
-                        ? `CLOSE · NUDGE ${nudge} ~${Math.round(spi.distM)}m`
+                        ? `NUDGE ${nudge} ${Math.round(spi.distM)}m`
                         : isOffset
-                          ? `OFFSET · RE-CLICK ${nudge} ${Math.round(spi.distM)}m`
-                          : 'FREE TERRAIN SPI'}
+                          ? `OFFSET ${nudge} ${Math.round(spi.distM)}m`
+                          : 'FREE SPI'}
                   </span>
                 </div>
-                <div className="text-xs font-mono-tac text-slate-200">
+                <div className="text-xs font-mono-tac" style={{ color: 'var(--text)' }}>
                   {spi.targetLabel ? (
                     <>
-                      Target: <b className="text-white">{spi.targetLabel}</b>
-                      {spi.subLabel && <> · Sub-Unit: <b className="text-amber-300">{spi.subLabel}</b></>}
-                      {' · '}Offset: <b style={{ color: accent }}>{Math.round(spi.distM)} m {spi.bearingCard || ''}</b>
+                      <b>{spi.targetLabel}</b>
+                      {spi.subLabel && <> · <b className="text-amber-400">{spi.subLabel}</b></>}
+                      {' · '}<b style={{ color: accent }}>{Math.round(spi.distM)}m {spi.bearingCard || ''}</b>
                       {' '}(ΔE {spi.dxM >= 0 ? '+' : ''}{Math.round(spi.dxM)}m, ΔN {spi.dzM >= 0 ? '+' : ''}{Math.round(spi.dzM)}m)
                     </>
                   ) : (
-                    <>Coords: ({spi.xKm.toFixed(3)}, {spi.zKm.toFixed(3)} km)</>
+                    <>({spi.xKm.toFixed(3)}, {spi.zKm.toFixed(3)} km)</>
                   )}
                 </div>
               </div>
@@ -237,7 +395,7 @@ export const LiveView: React.FC = () => {
                 className="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:brightness-110 shrink-0"
                 style={{ backgroundColor: accent, color: '#040810' }}
               >
-                Zoom 24× Pad Blueprint →
+                24× Pad →
               </button>
             </div>
           );
@@ -253,27 +411,38 @@ export const LiveView: React.FC = () => {
             <div className="flex items-center gap-2.5 text-sm font-bold text-pink-200">
               <Crosshair className="w-4 h-4 text-pink-400" />
               <span>
-                NEAREST BANDIT ({live.nearestBandit.icon}): BRA{' '}
+                BANDIT · {live.nearestBandit.icon} ·{' '}
                 <span className="font-mono-tac text-white">{String(Math.round(live.nearestBandit.bearingDeg)).padStart(3, '0')}°</span> /{' '}
                 <span className="font-mono-tac text-white">{live.nearestBandit.rangeKm.toFixed(1)} km</span> · HDG{' '}
                 <span className="font-mono-tac text-white">{String(Math.round(live.nearestBandit.headingDeg)).padStart(3, '0')}°</span>
               </span>
             </div>
-            <span className="text-[11px] font-mono-tac text-pink-300">Click to focus on map →</span>
+            <span className="text-[11px] font-mono-tac text-pink-300">Focus →</span>
           </button>
         )}
 
         {!live.connected ? (
           <div
-            className="p-6 rounded-xl border space-y-3 text-xs"
+            className="p-8 rounded-xl border flex flex-col items-center justify-center gap-2 text-center"
             style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
           >
-            <h2 className="text-sm font-bold">How to Enable Live 8111 Cockpit &amp; Map Overlay</h2>
-            <ol className="list-decimal list-inside space-y-1.5" style={{ color: 'var(--muted)' }}>
-              <li>Launch War Thunder on this machine (exposes local tactical telemetry on port <code className="font-mono-tac">8111</code> automatically).</li>
-              <li>Join any Nuclear Escalation, Air RB, Ground, or Naval match — WT-TAC auto-detects the map, Mirror variant, and team side.</li>
-              <li>All aircraft, AA/SAM, radars, fuel/ammo/tank warehouses, strongholds, warships, and armor render with distinct military vector symbols.</li>
-            </ol>
+            <Radio className="w-7 h-7" style={{ color: 'var(--muted)' }} />
+            <div className="flex items-center gap-1.5 text-sm font-bold">
+              <span>Waiting for War Thunder</span>
+              <InfoTip
+                title="Live 8111 Setup"
+                content={
+                  <ol className="list-decimal list-inside space-y-1 text-[10.5px]">
+                    <li>Launch War Thunder on this PC (exposes port <code className="font-mono-tac">8111</code> automatically).</li>
+                    <li>Join any Nuclear Escalation, Air RB, Ground, or Naval match — map, Mirror &amp; team auto-sync.</li>
+                    <li>All aircraft, SAMs, warehouses, strongholds, ships &amp; SPI plot live.</li>
+                  </ol>
+                }
+              />
+            </div>
+            <span className="text-[11px] font-mono-tac" style={{ color: 'var(--muted)' }}>
+              Polling 127.0.0.1:8111
+            </span>
           </div>
         ) : (
           <>
@@ -339,25 +508,57 @@ export const LiveView: React.FC = () => {
                 style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)' }}
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 text-xs font-extrabold text-cyan-300">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-400">
                     <ShieldAlert className="w-4 h-4 text-emerald-400" />
-                    <span>Live Enemy SAM Liveness Tracker</span>
+                    <span>Enemy SAMs</span>
+                    <InfoTip
+                      title="SAM Liveness Key"
+                      content="HOT = confirmed kills/intercepts · LIVE = active/spotted · DMG = partial radars down · DEAD = destroyed · (N?) = unattributed teammate radar kills."
+                    />
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[10px] font-mono-tac">
-                    {(live.samSystemSummary ?? []).map((sy) => (
-                      <span
-                        key={sy.system}
-                        className="px-2 py-0.5 rounded border"
-                        style={{ backgroundColor: 'var(--surface)', borderColor: sy.hotCount > 0 ? '#ef4444' : 'var(--border)' }}
-                      >
-                        <b className="text-white">{sy.system}</b>:{' '}
-                        {sy.hotCount > 0 && <span className="text-red-400">{sy.hotCount}H </span>}
-                        {sy.aliveCount > 0 && <span className="text-emerald-300">{sy.aliveCount}L </span>}
-                        {sy.deadCount > 0 && <span className="text-slate-400">{sy.deadCount}D </span>}
-                        {sy.radarsKilled > 0 && <span className="text-amber-300">-{sy.radarsKilled}R</span>}
-                        {sy.coverKilled > 0 && <span className="text-fuchsia-300"> -{sy.coverKilled}C</span>}
-                      </span>
-                    ))}
+                    {(live.samSystemSummary ?? []).map((sy) => {
+                      const hasTot = (sy.radarsTotal ?? 0) > 0;
+                      const rem = sy.radarsRemaining ?? Math.max(0, (sy.radarsTotal ?? 0) - sy.radarsKilled);
+                      const allDead = hasTot && rem === 0;
+                      return (
+                        <span
+                          key={sy.system}
+                          title={
+                            sy.unattributedRadarsKilled
+                              ? `${sy.unattributedRadarsKilled} radar kill(s) unattributed to specific sites`
+                              : undefined
+                          }
+                          className="px-2 py-0.5 rounded border"
+                          style={{
+                            backgroundColor: 'var(--surface)',
+                            borderColor: allDead ? '#475569' : sy.hotCount > 0 ? '#ef4444' : 'var(--border)',
+                          }}
+                        >
+                          <b className={allDead ? 'text-slate-300 line-through' : 'text-white'}>{sy.system}</b>:{' '}
+                          {hasTot ? (
+                            allDead ? (
+                              <span className="text-emerald-300 font-bold">0/{sy.radarsTotal}R ALL DEAD</span>
+                            ) : (
+                              <>
+                                <span className="text-amber-300">{rem}/{sy.radarsTotal}R</span>
+                                {(sy.unattributedRadarsKilled ?? 0) > 0 && (
+                                  <span className="text-orange-300"> ({sy.unattributedRadarsKilled}?)</span>
+                                )}
+                              </>
+                            )
+                          ) : (
+                            <>
+                              {sy.hotCount > 0 && <span className="text-red-400">{sy.hotCount}H </span>}
+                              {sy.aliveCount > 0 && <span className="text-emerald-300">{sy.aliveCount}L </span>}
+                              {sy.deadCount > 0 && <span className="text-slate-400">{sy.deadCount}D </span>}
+                              {sy.radarsKilled > 0 && <span className="text-amber-300">-{sy.radarsKilled}R</span>}
+                            </>
+                          )}
+                          {sy.coverKilled > 0 && <span className="text-fuchsia-300"> -{sy.coverKilled}C</span>}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -422,12 +623,16 @@ export const LiveView: React.FC = () => {
                 style={{ backgroundColor: 'var(--panel)', borderColor: hotSamList.length > 0 ? '#ef4444' : 'var(--border)' }}
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 text-xs font-extrabold text-rose-300">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-400">
                     <Flame className="w-4 h-4 text-red-400" />
-                    <span>Live SAM Activity &amp; Battle Feed (/hudmsg)</span>
+                    <span>SAM Feed</span>
+                    <InfoTip
+                      title="Live /hudmsg Attribution"
+                      content="Tracks confirmed SAM air kills, missile intercepts, and radar destructions from War Thunder's live /hudmsg battle log."
+                    />
                   </div>
                   <span className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
-                    {hotSamList.length} HOT site(s) · {live.hudFeed?.length ?? 0} SAM event(s)
+                    {hotSamList.length} HOT · {live.hudFeed?.length ?? 0} events
                   </span>
                 </div>
 
@@ -478,7 +683,7 @@ export const LiveView: React.FC = () => {
                             >
                               {badgeLbl}
                             </span>
-                            <span className="truncate text-slate-200">{ev.msg}</span>
+                            <span className="truncate" style={{ color: 'var(--text)' }}>{ev.msg}</span>
                           </div>
                           {ev.siteLabel && (
                             <button
@@ -539,6 +744,215 @@ export const LiveView: React.FC = () => {
             )}
           </>
         )}
+
+        {/* Persistent Rolling 8111 Logs & Mid-Match Recovery Panel */}
+        <div
+          className="p-4 rounded-xl border space-y-3"
+          style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Database className="w-4 h-4 text-cyan-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-xs font-extrabold uppercase tracking-wide">
+                    8111 Telemetry Logs &amp; Mid-Match Recovery
+                  </h2>
+                  {logStatus && (
+                    <span
+                      className="px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-bold border"
+                      style={{
+                        backgroundColor: !logStatus.enabled
+                          ? 'rgba(148,163,184,0.14)'
+                          : logStatus.activeSessionId
+                            ? 'rgba(239,68,68,0.18)'
+                            : 'rgba(56,189,248,0.14)',
+                        borderColor: !logStatus.enabled
+                          ? '#64748b'
+                          : logStatus.activeSessionId
+                            ? '#ef4444'
+                            : '#38bdf8',
+                        color: !logStatus.enabled
+                          ? '#cbd5e1'
+                          : logStatus.activeSessionId
+                            ? '#fca5a5'
+                            : '#7dd3fc',
+                      }}
+                    >
+                      {!logStatus.enabled ? 'PAUSED' : logStatus.activeSessionId ? 'REC' : 'STANDBY'}
+                    </span>
+                  )}
+                  {logStatus?.hasCheckpoint && (
+                    <span className="px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-bold border border-emerald-400/50 bg-emerald-500/15 text-emerald-300">
+                      CHECKPOINT READY
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] font-mono-tac truncate" style={{ color: 'var(--muted)' }}>
+                  {logStatus?.logDir || 'Rolling NDJSON storage (oldest deleted automatically when full)'}
+                </p>
+              </div>
+            </div>
+
+            {logStatus && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  disabled={savingLogCfg}
+                  onClick={() => void updateLogConfig({ enabled: !logStatus.enabled })}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:brightness-110 disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                >
+                  {logStatus.enabled ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  <span>{logStatus.enabled ? 'Pause' : 'Resume'}</span>
+                </button>
+                {logStatus.sessionCount > 0 && (
+                  <button
+                    onClick={() => void handleClearAllLogs()}
+                    className="px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:brightness-115"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Clear All</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {logStatus && (
+            <>
+              {/* Usage bar + rolling quota editor */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-mono-tac gap-2 flex-wrap">
+                  <span>
+                    Used: <b className="text-cyan-300">{logStatus.usedMB.toFixed(2)} MB</b> / <b>{logStatus.maxMB} MB</b>{' '}
+                    ({logStatus.usagePct.toFixed(1)}%) · {logStatus.sessionCount} session(s)
+                  </span>
+                  {logStatus.prunedFiles > 0 && (
+                    <span className="text-amber-300">
+                      Rolled: {logStatus.prunedFiles} file(s) ({formatBytesCompact(logStatus.prunedBytes)})
+                    </span>
+                  )}
+                </div>
+                <div
+                  className="h-2 w-full rounded-full overflow-hidden border"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                >
+                  <div
+                    className="h-full transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.max(0, logStatus.usagePct))}%`,
+                      backgroundColor: logStatus.usagePct >= 90 ? '#f59e0b' : '#22d3ee',
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <label htmlFor="live-log-max-mb-input" className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Max Storage (MB):
+                  </label>
+                  <input
+                    id="live-log-max-mb-input"
+                    type="number"
+                    min={10}
+                    max={51200}
+                    value={maxMBInput}
+                    onChange={(e) => setMaxMBInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveMaxMB();
+                    }}
+                    className="w-24 px-2 py-1 rounded border text-xs font-mono-tac"
+                    style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                  />
+                  <button
+                    disabled={savingLogCfg}
+                    onClick={handleSaveMaxMB}
+                    className="px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer hover:brightness-110 disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
+                  >
+                    Save
+                  </button>
+                  <div className="flex items-center gap-1 ml-1">
+                    {[250, 750, 1500, 3000].map((preset) => (
+                      <button
+                        key={preset}
+                        disabled={savingLogCfg}
+                        onClick={() => void updateLogConfig({ maxMB: preset })}
+                        className="px-2 py-0.5 rounded border text-[10px] font-mono-tac cursor-pointer hover:brightness-120 disabled:opacity-50"
+                        style={{
+                          backgroundColor: logStatus.maxMB === preset ? 'var(--accent-soft)' : 'var(--surface)',
+                          borderColor: logStatus.maxMB === preset ? 'var(--accent)' : 'var(--border)',
+                          color: logStatus.maxMB === preset ? 'var(--accent)' : 'var(--muted)',
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Session List */}
+              {logStatus.sessions.length > 0 ? (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1 pt-1">
+                  {logStatus.sessions.map((sess) => (
+                    <div
+                      key={sess.id}
+                      className="px-2.5 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      style={{ backgroundColor: 'var(--surface)', borderColor: sess.active ? '#ef4444' : 'var(--border)' }}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono-tac font-bold text-slate-100">{sess.mapName || sess.mapId || 'Live Match'}</span>
+                          {sess.craft && (
+                            <span className="px-1.5 py-0.2 rounded font-mono-tac text-[9px] uppercase bg-sky-500/15 border border-sky-400/40 text-sky-300">
+                              {sess.craft.replace(/_/g, '-')}
+                            </span>
+                          )}
+                          {sess.active && (
+                            <span className="px-1.5 py-0.2 rounded font-mono-tac text-[9px] bg-red-500/20 border border-red-400/50 text-red-300">
+                              ACTIVE
+                            </span>
+                          )}
+                          {(sess.resumedCount ?? 0) > 0 && (
+                            <span className="px-1.5 py-0.2 rounded font-mono-tac text-[9px] bg-amber-500/20 border border-amber-400/50 text-amber-300">
+                              RESUMED ×{sess.resumedCount}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
+                          {formatSessionTime(sess.startedAtMs)} · {formatMatchClock(sess.hudClockSec ?? 0)} · {sess.tickCount} ticks · {sess.hudEventCount} hud · {sess.segments} seg · {formatBytesCompact(sess.sizeBytes)}
+                          {(sess.prunedSegments ?? 0) > 0 ? ` (${sess.prunedSegments} rolled)` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={`/api/live/logs/sessions/${encodeURIComponent(sess.id)}/download`}
+                          download={`wt8111_${sess.id}.jsonl`}
+                          className="px-2 py-1 rounded border text-[10px] font-bold flex items-center gap-1 hover:brightness-120"
+                          style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>.jsonl</span>
+                        </a>
+                        <button
+                          onClick={() => void handleDeleteSession(sess.id)}
+                          title="Delete session"
+                          className="p-1 rounded border border-rose-500/30 bg-rose-500/10 text-rose-300 cursor-pointer hover:brightness-125"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] font-mono-tac pt-1" style={{ color: 'var(--muted)' }}>
+                  No saved 8111 sessions yet. Sessions start automatically whenever you enter a match.
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -14,11 +14,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/wttac/wt-tac/internal/decoder"
+	"github.com/wttac/wt-tac/internal/desktop"
 	"github.com/wttac/wt-tac/internal/discovery"
 	"github.com/wttac/wt-tac/internal/live8111"
 	"github.com/wttac/wt-tac/internal/mcp"
@@ -26,24 +28,37 @@ import (
 	"github.com/wttac/wt-tac/internal/server"
 	"github.com/wttac/wt-tac/internal/strategy"
 	"github.com/wttac/wt-tac/internal/uistate"
+	"github.com/wttac/wt-tac/internal/updater"
+	"github.com/wttac/wt-tac/internal/version"
 )
 
 const defaultAssetsFallback = `E:\wt_analysis\assets\nt-map`
 
 func main() {
+	runtime.LockOSThread()
+
 	cmd := "serve"
 	args := os.Args[1:]
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd = strings.ToLower(args[0])
 		args = args[1:]
 	}
+	attachParentConsoleIfCLI(cmd)
 
 	fs := flag.NewFlagSet("wt-tac", flag.ExitOnError)
 	port := fs.Int("port", 8787, "HTTP/WS/MCP server port")
-	noBrowser := fs.Bool("no-browser", false, "Do not automatically open the web browser")
+	host := fs.String("host", "0.0.0.0", "Bind host ('0.0.0.0' for LAN/Mobile access, '127.0.0.1' for local-only)")
+	localOnly := fs.Bool("local-only", false, "Bind only to 127.0.0.1 (disables LAN/Mobile access)")
+	token := fs.String("token", os.Getenv("WT_TAC_TOKEN"), "Optional bearer token protecting MCP endpoints (/mcp, /sse, /messages)")
+	webMode := fs.Bool("web", false, "Open WT-TAC in your default web browser instead of the native desktop window")
+	noWindow := fs.Bool("no-window", false, "Run headless server without opening a desktop window or browser")
+	noBrowser := fs.Bool("no-browser", false, "Alias for --no-window (headless server mode)")
+	debugWebview := fs.Bool("debug-webview", false, "Enable WebView2 developer tools in native desktop mode")
 	assetsFlag := fs.String("assets", "", "Path to assets/nt-map directory")
 	cacheFlag := fs.String("cache", "", "Path to decoded replay cache directory")
 	replayDir := fs.String("replay-dir", "", "Additional War Thunder Replays directory")
+	liveLogDir := fs.String("live-log-dir", "", "Directory for rolling raw Port 8111 telemetry logs (default: <cache>/../live8111_logs)")
+	liveLogMaxMB := fs.Int("live-log-max-mb", 0, "Override rolling Port 8111 log cap in MB (default: config.json or 750 MB)")
 	focusPlayer := fs.String("player", "", "Override focus player nickname")
 	wtDirFlag := fs.String("wt-dir", "", "Path to War Thunder installation directory")
 	minBRFlag := fs.Float64("min-br", 9.7, "Minimum Battle Rating for aircraft extraction")
@@ -61,7 +76,27 @@ func main() {
 		extraDirs = append(extraDirs, *replayDir)
 	}
 
+	bindHost := strings.TrimSpace(*host)
+	if bindHost == "" {
+		bindHost = "0.0.0.0"
+	}
+	if *localOnly {
+		bindHost = "127.0.0.1"
+	}
+	authToken := strings.TrimSpace(*token)
+
+	launchMode := "native"
+	if *noWindow || *noBrowser {
+		launchMode = "headless"
+	} else if *webMode {
+		launchMode = "web"
+	}
+
 	switch cmd {
+	case "version":
+		fmt.Printf("WT-TAC v%s (engine=%s, repo=%s)\n", version.CleanVersion(), desktop.NativeEngine(), version.GitHubRepo)
+	case "update":
+		runCLIUpdate(*jsonOut)
 	case "scan":
 		runScan(extraDirs, cacheDir, *jsonOut)
 	case "analyze":
@@ -71,17 +106,17 @@ func main() {
 		}
 		runAnalyze(target, *focusPlayer, extraDirs, cacheDir, *jsonOut)
 	case "setup-mcp":
-		runSetupMCP(*port)
+		runSetupMCP(bindHost, *port, authToken != "")
 	case "sync-assets":
 		runSyncAssets(*assetsFlag, assetsDir)
 	case "sync-aircraft":
 		runSyncAircraft(*wtDirFlag, assetsDir, *minBRFlag)
 	case "mcp":
-		runMCP(assetsDir, cacheDir, extraDirs, *port)
+		runMCP(assetsDir, cacheDir, extraDirs, bindHost, *port, authToken, *liveLogDir, *liveLogMaxMB)
 	case "serve":
-		runServe(assetsDir, cacheDir, extraDirs, *port, !*noBrowser)
+		runServe(assetsDir, cacheDir, extraDirs, bindHost, *port, authToken, launchMode, *debugWebview, *liveLogDir, *liveLogMaxMB)
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown subcommand %q. Available: serve, mcp, scan, analyze, setup-mcp, sync-assets\n", cmd)
+		fmt.Fprintf(os.Stderr, "Unknown subcommand %q. Available: serve, mcp, scan, analyze, setup-mcp, sync-assets, version, update\n", cmd)
 		os.Exit(1)
 	}
 }
@@ -230,7 +265,117 @@ func buildMatcher(eng *strategy.Engine) live8111.MapMatcher {
 	return live8111.NewNEBundleMatcher(allBundles)
 }
 
-func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrowser bool) {
+func runCLIUpdate(asJSON bool) {
+	mgr := updater.NewManager(version.GitHubRepo, version.CleanVersion(), nil, nil)
+	mgr.CleanupStaleBackup()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	st, err := mgr.CheckNow(ctx)
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(st)
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Update check failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Current: v%s | Latest: v%s | Mode: %s\n", st.CurrentVersion, st.LatestVersion, st.InstallMode)
+	if !st.UpdateAvailable {
+		fmt.Println("WT-TAC is up to date.")
+		return
+	}
+	if !st.CanAutoInstall {
+		fmt.Printf("Update available! Download from: %s\n", st.ReleaseURL)
+		return
+	}
+	fmt.Printf("Downloading & verifying %s...\n", st.AssetName)
+	if err := mgr.ApplyUpdate(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "Update failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Update installed — restarting WT-TAC.")
+}
+
+func resolveLiveLogDir(explicitLogDir, cacheDir string) string {
+	if d := strings.TrimSpace(explicitLogDir); d != "" {
+		return d
+	}
+	if env := strings.TrimSpace(os.Getenv("WT_TAC_LIVE_LOG_DIR")); env != "" {
+		return env
+	}
+	if strings.TrimSpace(cacheDir) != "" {
+		return filepath.Join(filepath.Dir(cacheDir), "live8111_logs")
+	}
+	return filepath.Join(filepath.Dir(mcp.DefaultCacheDir()), "live8111_logs")
+}
+
+func attachLiveLogStore(live *live8111.Poller, cacheDir, explicitLogDir string, overrideMaxMB int) {
+	if live == nil {
+		return
+	}
+	dir := resolveLiveLogDir(explicitLogDir, cacheDir)
+	effOverride := overrideMaxMB
+	if effOverride <= 0 {
+		if _, err := os.Stat(filepath.Join(dir, "config.json")); os.IsNotExist(err) {
+			if raw := strings.TrimSpace(os.Getenv("WT_TAC_LIVE_LOG_MAX_MB")); raw != "" {
+				if n, err := strconv.Atoi(raw); err == nil && n >= live8111.MinLogMaxMB && n <= live8111.MaxLogMaxMB {
+					effOverride = n
+				}
+			}
+		}
+	}
+	ls, err := live8111.OpenLogStore(dir, effOverride)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[wt-tac] warning: failed to open 8111 log store (%s): %v\n", dir, err)
+		return
+	}
+	live.AttachLogStore(ls)
+	st := ls.Status()
+	resumeNote := ""
+	if st.HasCheckpoint {
+		resumeNote = " (loaded active match checkpoint for mid-match resume)"
+	}
+	fmt.Fprintf(os.Stderr, "[wt-tac] Live 8111 logs: %s (cap=%d MB, used=%.1f MB, sessions=%d)%s\n",
+		st.LogDir, st.MaxMB, st.UsedMB, st.SessionCount, resumeNote)
+}
+
+func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, port int, authToken string, launchMode string, debugWebview bool, liveLogDir string, liveLogMaxMB int) {
+	localURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		client := &http.Client{Timeout: 400 * time.Millisecond}
+		if resp, herr := client.Get(localURL + "/api/health"); herr == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				fmt.Fprintf(os.Stderr, "[wt-tac] Already running at %s\n", localURL)
+				if launchMode == "web" {
+					desktop.OpenExternalBrowser(localURL)
+				} else if launchMode == "native" {
+					if !desktop.FocusExistingWindow(version.WindowTitle) {
+						if derr := desktop.Run(desktop.Options{
+							Title:  version.WindowTitle,
+							URL:    localURL + "/?desktop=native",
+							Width:  1440,
+							Height: 900,
+							Debug:  debugWebview,
+						}); derr != nil {
+							fmt.Fprintf(os.Stderr, "[wt-tac] native window fallback: %v\n", derr)
+						}
+					}
+				}
+				return
+			}
+		}
+		fmt.Fprintf(os.Stderr, "Failed to bind %s: %v\n", addr, err)
+		os.Exit(1)
+	}
+
 	eng := buildStrategy(assetsDir)
 	store := uistate.NewStore()
 	live := live8111.NewPoller("")
@@ -238,10 +383,36 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 		live.MapCacheDir = filepath.Join(cacheDir, "maps")
 	}
 	live.Matcher = buildMatcher(eng)
+	attachLiveLogStore(live, cacheDir, liveLogDir, liveLogMaxMB)
+	defer live.Close()
 	appCtx := mcp.NewAppContext(cacheDir, assetsDir, extraDirs, port, eng, store, live)
+	appCtx.BindHost = bindHost
+	appCtx.AuthToken = authToken
+	appCtx.DesktopMode = launchMode
+
+	appCtx.OpenBrowserFn = func() {
+		desktop.OpenExternalBrowser(localURL)
+	}
 
 	bgCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	var closeWinFn func()
+	updMgr := updater.NewManager(
+		version.GitHubRepo,
+		version.CleanVersion(),
+		func(st updater.Status) {
+			store.Broadcast("update_status", st)
+		},
+		func() {
+			cancel()
+			if closeWinFn != nil {
+				closeWinFn()
+			}
+		},
+	)
+	updMgr.CleanupStaleBackup()
+	appCtx.Updater = updMgr
 
 	// Initial index + pre-warm newest 4 replays quietly
 	if list, err := appCtx.ScanReplays(); err == nil && len(list) > 0 {
@@ -250,7 +421,20 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 
 	// Start Live 8111 Poller with automatic map/mirror/team switching
 	var lastAutoSig string
+	var lastResumedToastID string
 	go live.Start(bgCtx, func(st model.LiveState) {
+		if st.InMatch && st.ResumedSession && st.LogSessionID != "" && st.LogSessionID != lastResumedToastID {
+			lastResumedToastID = st.LogSessionID
+			msg := "Picked up mid-match 8111 session " + st.LogSessionID
+			if st.DetectedMapName != "" {
+				msg = st.DetectedMapName + " · " + msg
+			}
+			store.Broadcast("toast", map[string]any{
+				"title":   "Live 8111 Resumed",
+				"message": msg,
+				"level":   "info",
+			})
+		}
 		if !st.InMatch {
 			lastAutoSig = ""
 		} else if st.MatchSignature != "" && st.DetectedID != "" {
@@ -306,6 +490,7 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 					} else {
 						cmd = exec.CommandContext(ctxHook, "sh", "-c", hookCmd)
 					}
+					hideCmdWindow(cmd)
 					cmd.Env = append(os.Environ(),
 						"WT_TAC_REPLAY_ID="+rm.ID,
 						"WT_TAC_REPLAY_MAP="+rm.MapLabel,
@@ -322,39 +507,33 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 
 	mcpSrv := mcp.NewServer(appCtx)
 	handler := server.NewHandler(appCtx, mcpSrv)
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	url := fmt.Sprintf("http://%s", addr)
 	httpSrv := &http.Server{Addr: addr, Handler: handler}
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		client := &http.Client{Timeout: 400 * time.Millisecond}
-		if resp, herr := client.Get(url + "/api/health"); herr == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				fmt.Fprintf(os.Stderr, "[wt-tac] Already running at %s — opening browser...\n", url)
-				if openBrowser {
-					openBrowserURL(url)
-				}
-				return
-			}
-		}
-		fmt.Fprintf(os.Stderr, "Failed to bind %s: %v\n", addr, err)
-		os.Exit(1)
+	netInfo := server.DiscoverLAN(bindHost, port, authToken != "")
+	fmt.Fprintf(os.Stderr, "[wt-tac] v%s (%s, mode=%s) live at %s\n", version.CleanVersion(), desktop.NativeEngine(), launchMode, localURL)
+	fmt.Fprintf(os.Stderr, "[wt-tac] Streamable HTTP MCP endpoint at %s/mcp (Legacy SSE at %s/sse)\n", localURL, localURL)
+	if netInfo.LanEnabled && netInfo.PrimaryIP != "" {
+		fmt.Fprintf(os.Stderr, "[wt-tac] Mobile / LAN Web UI at %s (firewall=%s)\n", netInfo.PrimaryURL, netInfo.FirewallStatus)
+		fmt.Fprintf(os.Stderr, "[wt-tac] Mobile / LAN MCP at %s (SSE: %s)\n", netInfo.PrimaryMcpURL, netInfo.PrimarySseURL)
 	}
-
-	fmt.Fprintf(os.Stderr, "[wt-tac] Tactical Map & Replay Studio live at %s\n", url)
-	fmt.Fprintf(os.Stderr, "[wt-tac] Streamable HTTP MCP endpoint at %s/mcp\n", url)
+	if authToken != "" {
+		fmt.Fprintf(os.Stderr, "[wt-tac] MCP Bearer token protection ENABLED\n")
+	}
 	if assetsDir != "" {
 		fmt.Fprintf(os.Stderr, "[wt-tac] 4K NE Assets loaded from %s\n", assetsDir)
 	}
 
-	if openBrowser {
-		go func() {
-			time.Sleep(300 * time.Millisecond)
-			openBrowserURL(url)
-		}()
-	}
+	// Non-blocking background update check 5s after launch
+	go func() {
+		select {
+		case <-bgCtx.Done():
+			return
+		case <-time.After(5 * time.Second):
+			checkCtx, cancelChk := context.WithTimeout(bgCtx, 20*time.Second)
+			defer cancelChk()
+			_, _ = updMgr.CheckNow(checkCtx)
+		}
+	}()
 
 	go func() {
 		<-bgCtx.Done()
@@ -363,13 +542,55 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, port int, openBrow
 		_ = httpSrv.Shutdown(shCtx)
 	}()
 
+	if launchMode == "native" {
+		serveErr := make(chan error, 1)
+		go func() {
+			if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+				serveErr <- err
+			}
+			close(serveErr)
+		}()
+
+		err := desktop.Run(desktop.Options{
+			Title:  version.WindowTitle,
+			URL:    localURL + "/?desktop=native",
+			Width:  1440,
+			Height: 900,
+			Debug:  debugWebview,
+			OnReady: func(closeFn func()) {
+				closeWinFn = closeFn
+			},
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[wt-tac] native window fallback: %v\n", err)
+			// Keep server alive if we fell back to the external browser
+			if sErr := <-serveErr; sErr != nil {
+				fmt.Fprintf(os.Stderr, "HTTP server error: %v\n", sErr)
+				os.Exit(1)
+			}
+			return
+		}
+		cancel()
+		shCtx, cancelSh := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancelSh()
+		_ = httpSrv.Shutdown(shCtx)
+		return
+	}
+
+	if launchMode == "web" {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			desktop.OpenExternalBrowser(localURL)
+		}()
+	}
+
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "HTTP server error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func runMCP(assetsDir, cacheDir string, extraDirs []string, port int) {
+func runMCP(assetsDir, cacheDir string, extraDirs []string, bindHost string, port int, authToken string, liveLogDir string, liveLogMaxMB int) {
 	eng := buildStrategy(assetsDir)
 	store := uistate.NewStore()
 	live := live8111.NewPoller("")
@@ -378,6 +599,8 @@ func runMCP(assetsDir, cacheDir string, extraDirs []string, port int) {
 	}
 	live.Matcher = buildMatcher(eng)
 	appCtx := mcp.NewAppContext(cacheDir, assetsDir, extraDirs, port, eng, store, live)
+	appCtx.BindHost = bindHost
+	appCtx.AuthToken = authToken
 
 	// Probe whether a live wt-tac HTTP UI server is already running on port
 	healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/health", port)
@@ -395,8 +618,10 @@ func runMCP(assetsDir, cacheDir string, extraDirs []string, port int) {
 
 	// If no server was already running, start embedded HTTP/WS server in background so browser can connect anytime
 	if appCtx.BridgeURL == "" {
-		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
 		if ln, err := net.Listen("tcp", addr); err == nil {
+			attachLiveLogStore(live, cacheDir, liveLogDir, liveLogMaxMB)
+			defer live.Close()
 			mcpSrv := mcp.NewServer(appCtx)
 			handler := server.NewHandler(appCtx, mcpSrv)
 			go live.Start(bgCtx, func(st model.LiveState) {
@@ -414,7 +639,7 @@ func runMCP(assetsDir, cacheDir string, extraDirs []string, port int) {
 			go func() {
 				_ = httpSrv.Serve(ln)
 			}()
-			fmt.Fprintf(os.Stderr, "[wt-tac mcp] Started embedded HTTP/WS tactical UI at http://%s\n", addr)
+			fmt.Fprintf(os.Stderr, "[wt-tac mcp] Started embedded HTTP/WS tactical UI at http://127.0.0.1:%d (bound %s)\n", port, addr)
 		}
 	}
 
@@ -440,7 +665,7 @@ func prewarmRecent(appCtx *mcp.AppContext, list []model.ReplayMeta) {
 	}
 }
 
-func runSetupMCP(port int) {
+func runSetupMCP(bindHost string, port int, tokenRequired bool) {
 	exe, err := os.Executable()
 	if err != nil {
 		if runtime.GOOS == "windows" {
@@ -449,10 +674,18 @@ func runSetupMCP(port int) {
 			exe = `./dist/wt-tac-linux-amd64`
 		}
 	}
+	netInfo := server.DiscoverLAN(bindHost, port, tokenRequired)
 	httpURL := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
 	fmt.Println("=== WT-TAC MCP Configuration Snippets ===")
 	fmt.Printf("Executable: %s\n", exe)
-	fmt.Printf("Streamable HTTP URL (when running `wt-tac serve`): %s\n\n", httpURL)
+	fmt.Printf("Local Streamable HTTP URL: %s\n", httpURL)
+	if netInfo.LanEnabled && netInfo.PrimaryIP != "" {
+		fmt.Printf("Mobile / LAN Web UI:       %s\n", netInfo.PrimaryURL)
+		fmt.Printf("Mobile / LAN MCP (HTTP):   %s\n", netInfo.PrimaryMcpURL)
+		fmt.Printf("Mobile / LAN MCP (SSE):    %s\n", netInfo.PrimarySseURL)
+		fmt.Printf("Firewall tip (Admin):      %s\n", netInfo.FirewallCommand)
+	}
+	fmt.Println()
 
 	fmt.Println("1) Antigravity (~/.gemini/antigravity/mcp_config.json):")
 	ag, _ := json.MarshalIndent(map[string]any{
@@ -475,23 +708,6 @@ func runSetupMCP(port int) {
 	fmt.Println("\n3) OpenAI Codex (~/.codex/config.toml):")
 	fmt.Printf("[mcp_servers.wt_tac]\nurl = \"%s\"\n", httpURL)
 	fmt.Printf("\n# or STDIO:\n[mcp_servers.wt_tac]\ncommand = %q\nargs = [\"mcp\"]\n", exe)
-}
-
-func openBrowserURL(url string) {
-	switch runtime.GOOS {
-	case "windows":
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	case "darwin":
-		_ = exec.Command("open", url).Start()
-	default:
-		for _, opener := range []string{"xdg-open", "wslview", "sensible-browser"} {
-			if path, err := exec.LookPath(opener); err == nil {
-				if err := exec.Command(path, url).Start(); err == nil {
-					return
-				}
-			}
-		}
-	}
 }
 
 func runSyncAssets(explicitDir, resolvedDir string) {
@@ -660,9 +876,13 @@ func reorderFlagsFirst(args []string) []string {
 	var flagsPart, posPart []string
 	valueFlags := map[string]bool{
 		"-port": true, "--port": true,
+		"-host": true, "--host": true,
+		"-token": true, "--token": true,
 		"-assets": true, "--assets": true,
 		"-cache": true, "--cache": true,
 		"-replay-dir": true, "--replay-dir": true,
+		"-live-log-dir": true, "--live-log-dir": true,
+		"-live-log-max-mb": true, "--live-log-max-mb": true,
 		"-player": true, "--player": true,
 		"-wt-dir": true, "--wt-dir": true,
 		"-min-br": true, "--min-br": true,

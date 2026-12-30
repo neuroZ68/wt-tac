@@ -638,6 +638,7 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 		worldPos  [3]float64
 		asmCounts map[string]int
 		aaCounts  map[string]int
+		aaRaw     []rawMapUnit
 	}
 	var covers []coverItem
 	var samEntries []rawMapEntry
@@ -702,6 +703,7 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 			}
 
 		case ent.Category == "airfield":
+			eraUnits := pickEraUnits(ent.UnitsByEra)
 			af := model.AirfieldSite{
 				ID:     ent.Name,
 				Label:  formatAirfieldLabel(ent.Name),
@@ -710,6 +712,8 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 				ZKm:    zKm,
 				Grid:   grid,
 				Keypad: kp,
+				AADesc: summarizeAA(eraUnits),
+				Subs:   extractSpAAOffsets(ent.WorldPos, eraUnits),
 			}
 			for _, rw := range ent.Runways {
 				af.Runway = append(af.Runway,
@@ -720,6 +724,7 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 			bundle.Airfields = append(bundle.Airfields, af)
 
 		case ent.Category == "assembly_area" || ent.Category == "fuel_factory" || ent.Category == "ammo_factory" || ent.Category == "strongpoint" || strings.Contains(nameL, "tactical_missile"):
+			eraUnits := pickEraUnits(ent.UnitsByEra)
 			kind := baseCategoryToKind(ent.Category, nameL)
 			num := extractSiteNum(ent.Name)
 			lbl := kind
@@ -737,7 +742,8 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 				ElevM:  elevM,
 				Grid:   grid,
 				Keypad: kp,
-				AADesc: summarizeAA(pickEraUnits(ent.UnitsByEra)),
+				AADesc: summarizeAA(eraUnits),
+				Subs:   extractSpAAOffsets(ent.WorldPos, eraUnits),
 			})
 
 		default:
@@ -763,6 +769,7 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 					for _, u := range eraUnits {
 						if u.Name != "" {
 							grp.aaCounts[coverShortName(u.Name)]++
+							grp.aaRaw = append(grp.aaRaw, u)
 						}
 					}
 				} else {
@@ -803,6 +810,7 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 			Grid:   grid,
 			Keypad: kp,
 			AADesc: formatCoverDesc(grp.aaCounts),
+			Subs:   extractSpAAOffsets(grp.worldPos, grp.aaRaw),
 		})
 	}
 
@@ -1020,6 +1028,10 @@ func coverShortName(cls string) string {
 		return "FlaRakRad"
 	case strings.Contains(n, "hq_11"):
 		return "HQ-11"
+	case strings.Contains(n, "spyder"):
+		return "SPYDER AIO"
+	case strings.Contains(n, "adats"):
+		return "ADATS"
 	default:
 		if cls == "" {
 			return "SHORAD"
@@ -1117,7 +1129,7 @@ func (e *Engine) coastalAsmShortName(cls string) string {
 func summarizeAA(units []rawMapUnit) string {
 	counts := make(map[string]int)
 	for _, u := range units {
-		if strings.ToLower(u.Role) == "spaa" {
+		if strings.ToLower(u.Role) == "spaa" || strings.ToLower(u.SlotType) == "air_def" {
 			counts[coverShortName(u.Name)]++
 		}
 	}
@@ -1125,4 +1137,56 @@ func summarizeAA(units []rawMapUnit) string {
 		return "None"
 	}
 	return formatCoverDesc(counts)
+}
+
+func defaultSpAARangeKm(cls string) float64 {
+	n := strings.ToLower(cls)
+	switch {
+	case strings.Contains(n, "hq_11") || strings.Contains(n, "spyder"):
+		return 30
+	case strings.Contains(n, "pantsyr") || strings.Contains(n, "pantsir"):
+		return 23
+	case strings.Contains(n, "crotale") || strings.Contains(n, "ito"):
+		return 15
+	case strings.Contains(n, "2s6") || strings.Contains(n, "flarakrad") || strings.Contains(n, "adats"):
+		return 12
+	default:
+		return 10
+	}
+}
+
+func extractSpAAOffsets(origin [3]float64, units []rawMapUnit) []model.SubUnitOffset {
+	if len(units) == 0 {
+		return nil
+	}
+	out := make([]model.SubUnitOffset, 0, len(units))
+	for _, u := range units {
+		if strings.ToLower(u.Role) != "spaa" && strings.ToLower(u.SlotType) != "air_def" {
+			continue
+		}
+		rngKm := defaultSpAARangeKm(u.Name)
+		if u.ThreatRange != nil && *u.ThreatRange > 0 {
+			rngKm = math.Round(*u.ThreatRange/100.0) / 10.0
+		}
+		out = append(out, model.SubUnitOffset{
+			DxM:     u.WorldPos[0] - origin[0],
+			DzM:     u.WorldPos[2] - origin[2],
+			Role:    "A",
+			Name:    coverShortName(u.Name),
+			RangeKm: rngKm,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RangeKm != out[j].RangeKm {
+			return out[i].RangeKm > out[j].RangeKm
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		if out[i].DxM != out[j].DxM {
+			return out[i].DxM < out[j].DxM
+		}
+		return out[i].DzM < out[j].DzM
+	})
+	return out
 }

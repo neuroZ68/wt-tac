@@ -41,6 +41,7 @@ type Poller struct {
 	hudBootstrapped   bool
 	lastMatchCraft    string
 	lastMatchTeamHint int
+	lastMatchMapKey   string
 	confirmedMatch    *DetectedMatch
 	liveWTStreak      int
 	lastValidMinX     float64
@@ -50,11 +51,28 @@ type Poller struct {
 	lastValidSpanX    float64
 	blips             friendlyBlipTracker
 	enemyBlips        enemyGroundBlipTracker
+	spiHistory        []spiDwellRecord
 	hotSams           map[string]model.LiveHotSam
 	samDamage         map[string]*samDamageRec
+	aewDamage         map[string]*aewDamageRec
+	aewKillsTotal     int
+	hudClockSec       int
 	sysKills          map[string]*sysKillRec
 	liveDeaths        []model.LiveSamDeath
 	hudFeed           []model.LiveHudEvent
+
+	logStore            *LogStore
+	sessionID           string
+	sessionStartedMs    int64
+	sessionSeq          int64
+	resumedSession      bool
+	pendingResumeVerify bool
+	restoredSavedAtMs   int64
+	lastDmgMsg          string
+	lastDmgTime         int
+	lastEvtMsg          string
+	lastEvtTime         int
+	lastCheckpointAt    time.Time
 }
 
 // NewPoller creates a Poller targeting baseURL (defaults to DefaultBaseURL when empty).
@@ -71,17 +89,37 @@ func NewPoller(baseURL string) *Poller {
 		capturedKeys: map[string]bool{},
 		hotSams:      map[string]model.LiveHotSam{},
 		samDamage:    map[string]*samDamageRec{},
+		aewDamage:    map[string]*aewDamageRec{},
 		sysKills:     map[string]*sysKillRec{},
 	}
+}
+
+func (p *Poller) resetBattleTrackersLocked() {
+	p.blips.reset()
+	p.enemyBlips.reset()
+	p.spiHistory = nil
+	p.hotSams = map[string]model.LiveHotSam{}
+	p.samDamage = map[string]*samDamageRec{}
+	p.aewDamage = map[string]*aewDamageRec{}
+	p.aewKillsTotal = 0
+	p.hudClockSec = 0
+	p.sysKills = map[string]*sysKillRec{}
+	p.liveDeaths = nil
+	p.hudFeed = nil
+	p.hudBootstrapped = false
 }
 
 func (p *Poller) resetMatchTrackersLocked() {
 	p.matchBoundsKey = ""
 	p.lastEvtID = 0
 	p.lastDmgID = 0
-	p.hudBootstrapped = false
+	p.lastDmgMsg = ""
+	p.lastDmgTime = 0
+	p.lastEvtMsg = ""
+	p.lastEvtTime = 0
 	p.lastMatchCraft = ""
 	p.lastMatchTeamHint = 0
+	p.lastMatchMapKey = ""
 	p.confirmedMatch = nil
 	p.liveWTStreak = 0
 	p.lastValidMinX = 0
@@ -89,13 +127,386 @@ func (p *Poller) resetMatchTrackersLocked() {
 	p.lastValidMinZ = 0
 	p.lastValidMaxZ = 0
 	p.lastValidSpanX = 0
-	p.blips.reset()
-	p.enemyBlips.reset()
+	p.resetBattleTrackersLocked()
+}
+
+// LogStore returns the attached LogStore, if any.
+func (p *Poller) LogStore() *LogStore {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.logStore
+}
+
+// AttachLogStore wires a rolling LogStore onto the Poller, restores any fresh
+// active_match.json checkpoint (< 90m old), and replays trailing .jsonl records
+// written after the checkpoint (crash recovery).
+func (p *Poller) AttachLogStore(store *LogStore) {
+	p.mu.Lock()
+	p.logStore = store
+	p.mu.Unlock()
+	if store == nil {
+		return
+	}
+
+	cp, err := store.LoadCheckpoint()
+	if err != nil || cp == nil || cp.SessionID == "" {
+		return
+	}
+	if cp.SavedAtMs > 0 && time.Since(time.UnixMilli(cp.SavedAtMs)) > 90*time.Minute {
+		_ = store.ClearCheckpoint()
+		return
+	}
+
+	p.mu.Lock()
+	p.restoreCheckpointLocked(cp)
+	p.pendingResumeVerify = true
+	p.resumedSession = true
+	p.restoredSavedAtMs = cp.SavedAtMs
+	p.latest = cp.LastLiveState
+	p.mu.Unlock()
+
+	store.SetResumedFlag(true)
+
+	// Replay any trailing raw records appended after the last checkpoint (hard-crash recovery).
+	tailRecs, err := store.ReadSessionTailRecords(cp.SessionID, cp.LastSeq, 2000)
+	if err == nil && len(tailRecs) > 0 {
+		for _, rec := range tailRecs {
+			if rec.Kind != "" && rec.Kind != "tick" {
+				p.mu.Lock()
+				if rec.Seq > p.sessionSeq {
+					p.sessionSeq = rec.Seq
+				}
+				p.mu.Unlock()
+				continue
+			}
+			p.replayRawRecord(rec)
+		}
+	}
+}
+
+// Close flushes a final active-match checkpoint (if currently in-match) and closes
+// the open segment file handle WITHOUT marking the session ended so a restart can resume.
+func (p *Poller) Close() {
+	p.mu.Lock()
+	store := p.logStore
+	var cp *ActiveMatchCheckpoint
+	if store != nil && p.sessionID != "" && !p.pendingResumeVerify {
+		c := p.buildCheckpointLocked(time.Now().UnixMilli(), p.latest)
+		cp = &c
+	}
+	p.mu.Unlock()
+
+	if store != nil {
+		if cp != nil {
+			_ = store.SaveCheckpoint(*cp)
+		}
+		_ = store.Close()
+	}
+}
+
+func (p *Poller) restoreCheckpointLocked(cp *ActiveMatchCheckpoint) {
+	p.sessionID = cp.SessionID
+	p.sessionStartedMs = cp.StartedAtMs
+	p.sessionSeq = cp.LastSeq
+	p.matchBoundsKey = cp.MatchBoundsKey
+	p.lastValidMinX = cp.LastValidMinX
+	p.lastValidMaxX = cp.LastValidMaxX
+	p.lastValidMinZ = cp.LastValidMinZ
+	p.lastValidMaxZ = cp.LastValidMaxZ
+	p.lastValidSpanX = cp.LastValidSpanX
+	p.lastEvtID = cp.LastEvtID
+	p.lastDmgID = cp.LastDmgID
+	p.lastDmgMsg = cp.LastDmgMsg
+	p.lastDmgTime = cp.LastDmgTime
+	p.lastEvtMsg = cp.LastEvtMsg
+	p.lastEvtTime = cp.LastEvtTime
+	p.hudBootstrapped = cp.HudBootstrapped
+	p.hudClockSec = cp.HudClockSec
+	p.lastMatchCraft = cp.LastMatchCraft
+	p.lastMatchTeamHint = cp.LastMatchTeamHint
+	p.lastMatchMapKey = cp.LastMatchMapKey
+	if cp.ConfirmedMatch != nil {
+		cm := *cp.ConfirmedMatch
+		p.confirmedMatch = &cm
+	} else {
+		p.confirmedMatch = nil
+	}
+
 	p.hotSams = map[string]model.LiveHotSam{}
+	for k, v := range cp.HotSams {
+		p.hotSams[k] = v
+	}
 	p.samDamage = map[string]*samDamageRec{}
+	for k, v := range cp.SamDamage {
+		vc := v
+		p.samDamage[k] = &samDamageRec{
+			radarsKilled:       vc.RadarsKilled,
+			launchersKilled:    vc.LaunchersKilled,
+			coverKilled:        vc.CoverKilled,
+			lastActiveSec:      vc.LastActiveSec,
+			lastEvent:          vc.LastEvent,
+			confidence:         vc.Confidence,
+			revivedAtSec:       vc.RevivedAtSec,
+			coverLastActiveSec: vc.CoverLastActiveSec,
+			coverLastEvent:     vc.CoverLastEvent,
+			coverKills:         vc.CoverKills,
+			coverIntercepts:    vc.CoverIntercepts,
+			extinctAtSec:       vc.ExtinctAtSec,
+		}
+	}
+	p.aewDamage = map[string]*aewDamageRec{}
+	for k, v := range cp.AewDamage {
+		vc := v
+		p.aewDamage[k] = &aewDamageRec{
+			dead:          vc.Dead,
+			lastActiveSec: vc.LastActiveSec,
+			lastEvent:     vc.LastEvent,
+			confidence:    vc.Confidence,
+		}
+	}
+	p.aewKillsTotal = cp.AewKillsTotal
 	p.sysKills = map[string]*sysKillRec{}
-	p.liveDeaths = nil
-	p.hudFeed = nil
+	for k, v := range cp.SysKills {
+		vc := v
+		p.sysKills[k] = &sysKillRec{
+			radarsKilled:     vc.RadarsKilled,
+			launchersKilled:  vc.LaunchersKilled,
+			coverKilled:      vc.CoverKilled,
+			lastRadarKillSec: vc.LastRadarKillSec,
+		}
+	}
+	if len(cp.LiveDeaths) > 0 {
+		p.liveDeaths = append([]model.LiveSamDeath(nil), cp.LiveDeaths...)
+	} else {
+		p.liveDeaths = nil
+	}
+	if len(cp.HudFeed) > 0 {
+		p.hudFeed = append([]model.LiveHudEvent(nil), cp.HudFeed...)
+	} else {
+		p.hudFeed = nil
+	}
+	p.spiHistory = nil
+	for _, r := range cp.SpiHistory {
+		p.spiHistory = append(p.spiHistory, spiDwellRecord{
+			targetKey:  r.TargetKey,
+			targetKind: r.TargetKind,
+			distKm:     r.DistKm,
+			firstSeen:  time.UnixMilli(r.FirstSeenMs),
+			lastSeen:   time.UnixMilli(r.LastSeenMs),
+		})
+	}
+	p.blips.reset()
+	for _, b := range cp.FriendlyActive {
+		p.blips.active = append(p.blips.active, trackedFriendlyBlip{
+			xKm:        b.XKm,
+			zKm:        b.ZKm,
+			isPlayer:   b.IsPlayer,
+			missTicks:  b.MissTicks,
+			lastSeenAt: time.UnixMilli(b.LastSeenMs),
+		})
+	}
+	for _, b := range cp.FriendlyVanished {
+		p.blips.vanished = append(p.blips.vanished, vanishedFriendlyBlip{
+			xKm:        b.XKm,
+			zKm:        b.ZKm,
+			isPlayer:   b.IsPlayer,
+			vanishedAt: time.UnixMilli(b.VanishedMs),
+			used:       b.Used,
+		})
+	}
+	p.enemyBlips.reset()
+	for _, b := range cp.EnemyActive {
+		p.enemyBlips.active = append(p.enemyBlips.active, trackedEnemyGroundBlip{
+			xKm:        b.XKm,
+			zKm:        b.ZKm,
+			missTicks:  b.MissTicks,
+			lastSeenAt: time.UnixMilli(b.LastSeenMs),
+		})
+	}
+	for _, b := range cp.EnemyVanished {
+		p.enemyBlips.vanished = append(p.enemyBlips.vanished, vanishedEnemyGroundBlip{
+			xKm:        b.XKm,
+			zKm:        b.ZKm,
+			vanishedAt: time.UnixMilli(b.VanishedMs),
+			used:       b.Used,
+		})
+	}
+}
+
+func (p *Poller) buildCheckpointLocked(savedAtMs int64, st model.LiveState) ActiveMatchCheckpoint {
+	cp := ActiveMatchCheckpoint{
+		Version:           1,
+		SessionID:         p.sessionID,
+		SavedAtMs:         savedAtMs,
+		StartedAtMs:       p.sessionStartedMs,
+		LastSeq:           p.sessionSeq,
+		MatchBoundsKey:    p.matchBoundsKey,
+		LastValidMinX:     p.lastValidMinX,
+		LastValidMaxX:     p.lastValidMaxX,
+		LastValidMinZ:     p.lastValidMinZ,
+		LastValidMaxZ:     p.lastValidMaxZ,
+		LastValidSpanX:    p.lastValidSpanX,
+		LastEvtID:         p.lastEvtID,
+		LastDmgID:         p.lastDmgID,
+		LastDmgMsg:        p.lastDmgMsg,
+		LastDmgTime:       p.lastDmgTime,
+		LastEvtMsg:        p.lastEvtMsg,
+		LastEvtTime:       p.lastEvtTime,
+		HudBootstrapped:   p.hudBootstrapped,
+		HudClockSec:       p.hudClockSec,
+		LastMatchCraft:    p.lastMatchCraft,
+		LastMatchTeamHint: p.lastMatchTeamHint,
+		LastMatchMapKey:   p.lastMatchMapKey,
+		AewKillsTotal:     p.aewKillsTotal,
+		LastLiveState:     st,
+	}
+	if p.confirmedMatch != nil {
+		cm := *p.confirmedMatch
+		cp.ConfirmedMatch = &cm
+	}
+	if len(p.hotSams) > 0 {
+		cp.HotSams = make(map[string]model.LiveHotSam, len(p.hotSams))
+		for k, v := range p.hotSams {
+			cp.HotSams[k] = v
+		}
+	}
+	if len(p.samDamage) > 0 {
+		cp.SamDamage = make(map[string]SamDamageCheckpoint, len(p.samDamage))
+		for k, v := range p.samDamage {
+			if v == nil {
+				continue
+			}
+			cp.SamDamage[k] = SamDamageCheckpoint{
+				RadarsKilled:       v.radarsKilled,
+				LaunchersKilled:    v.launchersKilled,
+				CoverKilled:        v.coverKilled,
+				LastActiveSec:      v.lastActiveSec,
+				LastEvent:          v.lastEvent,
+				Confidence:         v.confidence,
+				RevivedAtSec:       v.revivedAtSec,
+				CoverLastActiveSec: v.coverLastActiveSec,
+				CoverLastEvent:     v.coverLastEvent,
+				CoverKills:         v.coverKills,
+				CoverIntercepts:    v.coverIntercepts,
+				ExtinctAtSec:       v.extinctAtSec,
+			}
+		}
+	}
+	if len(p.aewDamage) > 0 {
+		cp.AewDamage = make(map[string]AewDamageCheckpoint, len(p.aewDamage))
+		for k, v := range p.aewDamage {
+			if v == nil {
+				continue
+			}
+			cp.AewDamage[k] = AewDamageCheckpoint{
+				Dead:          v.dead,
+				LastActiveSec: v.lastActiveSec,
+				LastEvent:     v.lastEvent,
+				Confidence:    v.confidence,
+			}
+		}
+	}
+	if len(p.sysKills) > 0 {
+		cp.SysKills = make(map[string]SysKillCheckpoint, len(p.sysKills))
+		for k, v := range p.sysKills {
+			if v == nil {
+				continue
+			}
+			cp.SysKills[k] = SysKillCheckpoint{
+				RadarsKilled:     v.radarsKilled,
+				LaunchersKilled:  v.launchersKilled,
+				CoverKilled:      v.coverKilled,
+				LastRadarKillSec: v.lastRadarKillSec,
+			}
+		}
+	}
+	if len(p.liveDeaths) > 0 {
+		cp.LiveDeaths = append([]model.LiveSamDeath(nil), p.liveDeaths...)
+	}
+	if len(p.hudFeed) > 0 {
+		cp.HudFeed = append([]model.LiveHudEvent(nil), p.hudFeed...)
+	}
+	for _, r := range p.spiHistory {
+		cp.SpiHistory = append(cp.SpiHistory, SpiDwellCheckpoint{
+			TargetKey:   r.targetKey,
+			TargetKind:  r.targetKind,
+			DistKm:      r.distKm,
+			FirstSeenMs: r.firstSeen.UnixMilli(),
+			LastSeenMs:  r.lastSeen.UnixMilli(),
+		})
+	}
+	for _, b := range p.blips.active {
+		cp.FriendlyActive = append(cp.FriendlyActive, FriendlyBlipCheckpoint{
+			XKm:        b.xKm,
+			ZKm:        b.zKm,
+			IsPlayer:   b.isPlayer,
+			MissTicks:  b.missTicks,
+			LastSeenMs: b.lastSeenAt.UnixMilli(),
+		})
+	}
+	for _, b := range p.blips.vanished {
+		cp.FriendlyVanished = append(cp.FriendlyVanished, VanishedFriendlyBlipCheckpoint{
+			XKm:        b.xKm,
+			ZKm:        b.zKm,
+			IsPlayer:   b.isPlayer,
+			VanishedMs: b.vanishedAt.UnixMilli(),
+			Used:       b.used,
+		})
+	}
+	for _, b := range p.enemyBlips.active {
+		cp.EnemyActive = append(cp.EnemyActive, EnemyGroundBlipCheckpoint{
+			XKm:        b.xKm,
+			ZKm:        b.zKm,
+			MissTicks:  b.missTicks,
+			LastSeenMs: b.lastSeenAt.UnixMilli(),
+		})
+	}
+	for _, b := range p.enemyBlips.vanished {
+		cp.EnemyVanished = append(cp.EnemyVanished, VanishedEnemyGroundBlipCheckpoint{
+			XKm:        b.xKm,
+			ZKm:        b.zKm,
+			VanishedMs: b.vanishedAt.UnixMilli(),
+			Used:       b.used,
+		})
+	}
+	return cp
+}
+
+func (p *Poller) recordSpiDwellLocked(spi *model.LiveSPI, playerXKm, playerZKm float64, now time.Time) {
+	// Prune records older than 240s.
+	kept := p.spiHistory[:0]
+	for _, rec := range p.spiHistory {
+		if now.Sub(rec.lastSeen) <= 240*time.Second {
+			kept = append(kept, rec)
+		}
+	}
+	p.spiHistory = kept
+
+	if spi == nil || spi.TargetKey == "" || spi.DistM > 1500 {
+		return
+	}
+	distKm := math.Hypot(spi.TargetXKm-playerXKm, spi.TargetZKm-playerZKm)
+	if n := len(p.spiHistory); n > 0 {
+		last := &p.spiHistory[n-1]
+		if last.targetKey == spi.TargetKey && now.Sub(last.lastSeen) <= 15*time.Second {
+			last.lastSeen = now
+			// Keep range representative of the launch dwell.
+			if distKm > 0 {
+				last.distKm = distKm
+			}
+			return
+		}
+	}
+	p.spiHistory = append(p.spiHistory, spiDwellRecord{
+		targetKey:  spi.TargetKey,
+		targetKind: spi.TargetKind,
+		distKm:     distKm,
+		firstSeen:  now,
+		lastSeen:   now,
+	})
+	if len(p.spiHistory) > 24 {
+		p.spiHistory = p.spiHistory[len(p.spiHistory)-24:]
+	}
 }
 
 // Snapshot returns the most recently polled LiveState safely across goroutines.
@@ -125,6 +536,7 @@ func (p *Poller) Start(ctx context.Context, onUpdate func(model.LiveState)) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			p.Close()
 			return
 		case <-timer.C:
 		}
@@ -153,72 +565,215 @@ type wtMapObj struct {
 	Ey    float64 `json:"ey"`
 }
 
+type pollRawPayload struct {
+	now             time.Time
+	rawMapInfo      []byte
+	rawMapObj       []byte
+	rawState        []byte
+	rawInd          []byte
+	rawHud          []byte
+	reqEvtID        int
+	reqDmgID        int
+	mapInfo         wtMapInfo
+	hasValidMapInfo bool
+	rawObjs         []wtMapObj
+	stateMap        map[string]any
+	indMap          map[string]any
+	hudResp         wtHudMsgResp
+	hudOK           bool
+}
+
 // PollOnce queries /map_info.json and, when in a valid match, /map_obj.json,
 // /state, /indicators, and /hudmsg. Errors are swallowed silently so offline polling
 // produces zero stderr noise.
 func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 	now := time.Now()
 	nowMs := now.UnixMilli()
-	var mapInfo wtMapInfo
-	if err := p.getJSON(ctx, "/map_info.json", &mapInfo); err != nil {
+	rawMapInfo, err := p.getRawJSON(ctx, "/map_info.json")
+	if err != nil {
 		st := model.LiveState{
 			Connected: false,
 			InMatch:   false,
 			UpdatedAt: nowMs,
 		}
 		p.mu.Lock()
+		store := p.logStore
+		var cp *ActiveMatchCheckpoint
+		needReload := false
+		if store != nil {
+			if p.sessionID != "" && !p.pendingResumeVerify {
+				c := p.buildCheckpointLocked(nowMs, p.latest)
+				cp = &c
+				needReload = true
+			} else if p.pendingResumeVerify {
+				// Already holding restored checkpoint; preserve trackers while offline.
+				p.latest = st
+				p.mu.Unlock()
+				return st
+			}
+		}
 		p.resetMatchTrackersLocked()
+		p.latest = st
+		p.mu.Unlock()
+
+		if store != nil {
+			if cp != nil {
+				_ = store.SaveCheckpoint(*cp)
+			}
+			_ = store.Close()
+			if needReload && cp != nil {
+				p.mu.Lock()
+				p.restoreCheckpointLocked(cp)
+				p.pendingResumeVerify = true
+				p.resumedSession = true
+				p.restoredSavedAtMs = cp.SavedAtMs
+				p.latest = st
+				p.mu.Unlock()
+				store.SetResumedFlag(true)
+			}
+		}
+		return st
+	}
+
+	var mapInfo wtMapInfo
+	if json.Unmarshal(rawMapInfo, &mapInfo) != nil {
+		st := model.LiveState{
+			Connected: false,
+			InMatch:   false,
+			UpdatedAt: nowMs,
+		}
+		p.mu.Lock()
+		if p.logStore == nil || !p.pendingResumeVerify {
+			p.resetMatchTrackersLocked()
+		}
 		p.latest = st
 		p.mu.Unlock()
 		return st
 	}
 
 	hasValidMapInfo := mapInfo.Valid && len(mapInfo.MapMin) >= 2 && len(mapInfo.MapMax) >= 2
-	st := model.LiveState{
-		Connected: true,
-		InMatch:   hasValidMapInfo,
-		UpdatedAt: nowMs,
-	}
 
 	p.mu.RLock()
+	verifyingResume := p.pendingResumeVerify
 	reqEvtID := p.lastEvtID
 	reqDmgID := p.lastDmgID
 	p.mu.RUnlock()
 
-	var (
-		wg       sync.WaitGroup
-		rawObjs  []wtMapObj
-		stateMap map[string]any
-		indMap   map[string]any
-		hudResp  wtHudMsgResp
-		hudOK    bool
-	)
+	if verifyingResume {
+		// On resume verification tick, ALWAYS query from 0 so a brand-new match with
+		// fewer events than lastDmgID is detected instead of returning empty arrays.
+		reqEvtID = 0
+		reqDmgID = 0
+	}
+
+	payload := pollRawPayload{
+		now:             now,
+		rawMapInfo:      rawMapInfo,
+		reqEvtID:        reqEvtID,
+		reqDmgID:        reqDmgID,
+		mapInfo:         mapInfo,
+		hasValidMapInfo: hasValidMapInfo,
+	}
 
 	// In War Thunder 2.63+, /map_info.json can return {"valid": false} mid-match while
 	// /map_obj.json, /state, and /indicators are still actively streaming live telemetry.
 	// Always query the 4 endpoints when mapInfo is valid OR when a Matcher is configured.
 	if hasValidMapInfo || p.Matcher != nil {
+		var wg sync.WaitGroup
 		wg.Add(4)
 		go func() {
 			defer wg.Done()
-			_ = p.getJSON(ctx, "/map_obj.json", &rawObjs)
+			if b, gErr := p.getRawJSON(ctx, "/map_obj.json"); gErr == nil {
+				payload.rawMapObj = b
+				_ = json.Unmarshal(b, &payload.rawObjs)
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			_ = p.getJSON(ctx, "/state", &stateMap)
+			if b, gErr := p.getRawJSON(ctx, "/state"); gErr == nil {
+				payload.rawState = b
+				_ = json.Unmarshal(b, &payload.stateMap)
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			_ = p.getJSON(ctx, "/indicators", &indMap)
+			if b, gErr := p.getRawJSON(ctx, "/indicators"); gErr == nil {
+				payload.rawInd = b
+				_ = json.Unmarshal(b, &payload.indMap)
+			}
 		}()
 		go func() {
 			defer wg.Done()
 			path := fmt.Sprintf("/hudmsg?lastEvt=%d&lastDmg=%d", reqEvtID, reqDmgID)
-			if err := p.getJSON(ctx, path, &hudResp); err == nil {
-				hudOK = true
+			if b, gErr := p.getRawJSON(ctx, path); gErr == nil {
+				if json.Unmarshal(b, &payload.hudResp) == nil {
+					payload.hudOK = true
+					payload.rawHud = b
+				}
 			}
 		}()
 		wg.Wait()
+	}
+
+	return p.processPollPayload(payload, false)
+}
+
+func (p *Poller) replayRawRecord(rec RawPollRecord) {
+	ts := time.UnixMilli(rec.TsMs)
+	if rec.TsMs == 0 {
+		ts = time.Now()
+	}
+	payload := pollRawPayload{
+		now:        ts,
+		rawMapInfo: rec.MapInfo,
+		rawMapObj:  rec.MapObj,
+		rawState:   rec.State,
+		rawInd:     rec.Indicators,
+		rawHud:     rec.HudMsg,
+		reqEvtID:   rec.ReqEvtID,
+		reqDmgID:   rec.ReqDmgID,
+	}
+	if len(rec.MapInfo) > 0 {
+		_ = json.Unmarshal(rec.MapInfo, &payload.mapInfo)
+		payload.hasValidMapInfo = payload.mapInfo.Valid && len(payload.mapInfo.MapMin) >= 2 && len(payload.mapInfo.MapMax) >= 2
+	}
+	if len(rec.MapObj) > 0 {
+		_ = json.Unmarshal(rec.MapObj, &payload.rawObjs)
+	}
+	if len(rec.State) > 0 {
+		_ = json.Unmarshal(rec.State, &payload.stateMap)
+	}
+	if len(rec.Indicators) > 0 {
+		_ = json.Unmarshal(rec.Indicators, &payload.indMap)
+	}
+	if len(rec.HudMsg) > 0 {
+		if json.Unmarshal(rec.HudMsg, &payload.hudResp) == nil {
+			payload.hudOK = true
+		}
+	}
+	p.mu.Lock()
+	if rec.Seq > p.sessionSeq {
+		p.sessionSeq = rec.Seq
+	}
+	p.mu.Unlock()
+	_ = p.processPollPayload(payload, true)
+}
+
+func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model.LiveState {
+	now := payload.now
+	nowMs := now.UnixMilli()
+	hasValidMapInfo := payload.hasValidMapInfo
+	mapInfo := payload.mapInfo
+	rawObjs := payload.rawObjs
+	stateMap := payload.stateMap
+	indMap := payload.indMap
+	hudResp := payload.hudResp
+	hudOK := payload.hudOK
+
+	st := model.LiveState{
+		Connected: true,
+		InMatch:   hasValidMapInfo,
+		UpdatedAt: nowMs,
 	}
 
 	craftNow := ""
@@ -313,20 +868,110 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 
 	if !st.InMatch {
 		p.mu.Lock()
+		store := p.logStore
+		wasPending := p.pendingResumeVerify
+		hadSession := p.sessionID != ""
+		p.pendingResumeVerify = false
+		p.resumedSession = false
+		p.restoredSavedAtMs = 0
+		p.sessionID = ""
+		p.sessionStartedMs = 0
+		p.sessionSeq = 0
 		p.resetMatchTrackersLocked()
 		p.latest = st
 		p.mu.Unlock()
+
+		if !isReplay && store != nil {
+			if hadSession || wasPending {
+				_ = store.CloseSession("hangar")
+				_ = store.ClearCheckpoint()
+				store.SetResumedFlag(false)
+			}
+		}
 		return st
 	}
 
 	boundsKey := fmt.Sprintf("%.0f:%.0f:%.0f:%.0f", minX, maxX, minZ, maxZ)
 
+	var (
+		gapCatchup     bool
+		justResumed    bool
+		resumedSessID  string
+		closeOldReason string
+		oldSessID      string
+		confirmedChanged bool
+	)
+
 	p.mu.Lock()
-	if p.matchBoundsKey != "" && p.matchBoundsKey != boundsKey {
+	store := p.logStore
+	if !isReplay && p.pendingResumeVerify {
+		same := p.verifySameMatchLocked(hasValidMapInfo, boundsKey, hudResp, hudOK, now)
+		p.pendingResumeVerify = false
+		if same && p.sessionID != "" {
+			p.resumedSession = true
+			gapCatchup = true
+			justResumed = true
+			resumedSessID = p.sessionID
+		} else {
+			closeOldReason = "new_match"
+			oldSessID = p.sessionID
+			p.resumedSession = false
+			p.restoredSavedAtMs = 0
+			p.sessionID = ""
+			p.sessionStartedMs = 0
+			p.sessionSeq = 0
+			p.resetMatchTrackersLocked()
+			if hasValidMapInfo {
+				p.lastValidMinX = minX
+				p.lastValidMaxX = maxX
+				p.lastValidMinZ = minZ
+				p.lastValidMaxZ = maxZ
+				p.lastValidSpanX = spanX
+			}
+		}
+	} else if p.matchBoundsKey != "" && p.matchBoundsKey != boundsKey {
+		closeOldReason = "bounds_change"
+		oldSessID = p.sessionID
+		p.resumedSession = false
+		p.sessionID = ""
+		p.sessionStartedMs = 0
+		p.sessionSeq = 0
 		p.resetMatchTrackersLocked()
+		if hasValidMapInfo {
+			p.lastValidMinX = minX
+			p.lastValidMaxX = maxX
+			p.lastValidMinZ = minZ
+			p.lastValidMaxZ = maxZ
+			p.lastValidSpanX = spanX
+		}
 	}
 	p.matchBoundsKey = boundsKey
 	p.mu.Unlock()
+
+	if !isReplay && store != nil {
+		if closeOldReason != "" {
+			if oldSessID != "" {
+				_ = store.CloseSession(closeOldReason)
+			}
+			_ = store.ClearCheckpoint()
+			store.SetResumedFlag(false)
+		}
+		if justResumed {
+			if _, rErr := store.ResumeSession(resumedSessID, now); rErr != nil {
+				// Session folder was pruned/deleted; start a fresh session cleanly
+				p.mu.Lock()
+				p.sessionID = ""
+				p.sessionStartedMs = 0
+				p.sessionSeq = 0
+				p.resumedSession = false
+				p.mu.Unlock()
+				justResumed = false
+				store.SetResumedFlag(false)
+			} else {
+				store.SetResumedFlag(true)
+			}
+		}
+	}
 
 	st.MapMinKm = round3(minX / 1000.0)
 	st.MapMaxKm = round3(maxX / 1000.0)
@@ -499,7 +1144,15 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 
 			if det.Mode == "nuclear_escalation" {
 				cp := det
+				newMapKey := fmt.Sprintf("%s:%v", det.MapID, det.Mirror)
 				p.mu.Lock()
+				if p.confirmedMatch == nil || p.confirmedMatch.MapID != det.MapID || p.confirmedMatch.Mirror != det.Mirror || p.confirmedMatch.MyTeam != det.MyTeam {
+					confirmedChanged = true
+				}
+				if p.lastMatchMapKey != "" && p.lastMatchMapKey != newMapKey {
+					p.resetBattleTrackersLocked()
+				}
+				p.lastMatchMapKey = newMapKey
 				p.confirmedMatch = &cp
 				p.liveWTStreak = 0
 				p.mu.Unlock()
@@ -567,14 +1220,34 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		}
 	}
 
-	// Update friendly & enemy SAM blip trackers & ingest live /hudmsg SAM events
+	// Update friendly & enemy SAM blip trackers, SPI launch-history & ingest live /hudmsg SAM events
+	var (
+		hudChanged      bool
+		spiChanged      bool
+		resetNewSession bool
+	)
 	p.mu.Lock()
+	prevSpiLen := len(p.spiHistory)
+	var prevSpiKey string
+	var prevSpiLast time.Time
+	if prevSpiLen > 0 {
+		prevSpiKey = p.spiHistory[prevSpiLen-1].targetKey
+		prevSpiLast = p.spiHistory[prevSpiLen-1].lastSeen
+	}
+	p.recordSpiDwellLocked(st.SPI, st.PlayerXKm, st.PlayerZKm, now)
+	if len(p.spiHistory) != prevSpiLen || (len(p.spiHistory) > 0 && (p.spiHistory[len(p.spiHistory)-1].targetKey != prevSpiKey || !p.spiHistory[len(p.spiHistory)-1].lastSeen.Equal(prevSpiLast))) {
+		spiChanged = true
+	}
 	if len(st.Objects) > 0 {
 		p.blips.Update(st.Objects, now)
 		p.enemyBlips.Update(st.Objects, now)
 	}
 	if hudOK {
-		reMatchNeeded := p.ingestHudMsgLocked(hudResp, activeBundle, &st, now)
+		reMatchNeeded, hChanged, didReset := p.ingestHudMsgLocked(hudResp, activeBundle, &st, now, gapCatchup)
+		hudChanged = hChanged
+		if didReset {
+			resetNewSession = true
+		}
 		if reMatchNeeded && p.Matcher != nil && len(st.Objects) > 0 {
 			if hm, ok := p.Matcher.(HintAwareMatcher); ok {
 				det := hm.MatchLiveWithHint(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, st.Objects, p.lastMatchTeamHint)
@@ -582,6 +1255,7 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 					cp := det
 					p.confirmedMatch = &cp
 					p.liveWTStreak = 0
+					confirmedChanged = true
 				}
 				st.DetectedID = det.MapID
 				st.DetectedMirror = det.Mirror
@@ -604,9 +1278,12 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		enemyTeam = 1
 	}
 	if activeBundle != nil && (enemyTeam == 1 || enemyTeam == 2) {
-		st.SamStatuses = buildSamStatuses(activeBundle, enemyTeam, st.Objects, p.hotSams, p.samDamage)
+		st.SamStatuses = buildSamStatuses(activeBundle, enemyTeam, st.Objects, p.hotSams, p.samDamage, p.sysKills, p.hudClockSec)
+		st.AewStatuses = buildAewStatuses(activeBundle, enemyTeam, st.Objects, p.aewDamage, p.aewKillsTotal)
 	}
 	st.SamSystemSummary = buildSamSystemSummary(st.SamStatuses, p.sysKills)
+	st.AewKillsTotal = p.aewKillsTotal
+	st.HudClockSec = p.hudClockSec
 
 	// Snapshot immutable copies of HotSams, LiveDeaths, HudFeed onto LiveState
 	if len(p.hotSams) > 0 {
@@ -626,12 +1303,15 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		copy(cp, p.hudFeed)
 		st.HudFeed = cp
 	}
+
+	sessID := p.sessionID
+	resumedFlag := p.resumedSession
 	p.mu.Unlock()
 
 	if st.DetectedID != "" {
 		st.MatchSignature = fmt.Sprintf("%s:%v:t%d:%.1f:%.1f", st.DetectedID, st.DetectedMirror, st.DetectedMyTeam, st.MapMinKm, st.MapSpanKm)
 	}
-	if p.MapCacheDir != "" && st.DetectedID != "" {
+	if !isReplay && p.MapCacheDir != "" && st.DetectedID != "" {
 		captureKey := st.DetectedID
 		if captureKey == "live_wt" {
 			captureKey = ""
@@ -639,33 +1319,234 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 		p.maybeCaptureMapImage(captureKey, minX, minZ, maxX, maxZ)
 	}
 
+	// Persistent raw 8111 logging & checkpointing
+	if !isReplay && store != nil {
+		if resetNewSession && sessID != "" {
+			_ = store.CloseSession("match_reset")
+			_ = store.ClearCheckpoint()
+			store.SetResumedFlag(false)
+			p.mu.Lock()
+			p.sessionID = ""
+			p.sessionStartedMs = 0
+			p.sessionSeq = 0
+			p.resumedSession = false
+			sessID = ""
+			resumedFlag = false
+			p.mu.Unlock()
+		}
+
+		startedNewSession := false
+		if sessID == "" && store.IsEnabled() {
+			if newID, sErr := store.StartSession(now, st.DetectedID, st.DetectedMapName, st.DetectedMirror, st.DetectedMyTeam, st.PlayerCraft); sErr == nil {
+				p.mu.Lock()
+				p.sessionID = newID
+				p.sessionStartedMs = nowMs
+				p.sessionSeq = 0
+				p.resumedSession = false
+				sessID = newID
+				resumedFlag = false
+				startedNewSession = true
+				p.mu.Unlock()
+			}
+		}
+
+		metaHint := model.LiveLogSessionMeta{
+			MapID:       st.DetectedID,
+			MapName:     st.DetectedMapName,
+			Mirror:      st.DetectedMirror,
+			MyTeam:      st.DetectedMyTeam,
+			Craft:       st.PlayerCraft,
+			HudClockSec: st.HudClockSec,
+		}
+
+		if startedNewSession {
+			p.mu.Lock()
+			p.sessionSeq++
+			startSeq := p.sessionSeq
+			p.mu.Unlock()
+			_ = store.AppendRecord(RawPollRecord{
+				Seq:      startSeq,
+				TsMs:     nowMs,
+				Kind:     "match_start",
+				MapID:    st.DetectedID,
+				Mirror:   st.DetectedMirror,
+				MyTeam:   st.DetectedMyTeam,
+				HudClock: st.HudClockSec,
+			}, metaHint)
+		}
+
+		if justResumed && sessID != "" {
+			p.mu.Lock()
+			p.sessionSeq++
+			resSeq := p.sessionSeq
+			p.mu.Unlock()
+			_ = store.AppendRecord(RawPollRecord{
+				Seq:      resSeq,
+				TsMs:     nowMs,
+				Kind:     "match_resume",
+				MapID:    st.DetectedID,
+				Mirror:   st.DetectedMirror,
+				MyTeam:   st.DetectedMyTeam,
+				HudClock: st.HudClockSec,
+			}, metaHint)
+		}
+
+		if sessID != "" && store.IsEnabled() {
+			var rawHudToLog json.RawMessage
+			if hudOK && (len(hudResp.Events) > 0 || len(hudResp.Damage) > 0) {
+				rawHudToLog = payload.rawHud
+			}
+			p.mu.Lock()
+			p.sessionSeq++
+			tickSeq := p.sessionSeq
+			p.mu.Unlock()
+			_ = store.AppendRecord(RawPollRecord{
+				Seq:        tickSeq,
+				TsMs:       nowMs,
+				Kind:       "tick",
+				MapInfo:    payload.rawMapInfo,
+				MapObj:     payload.rawMapObj,
+				State:      payload.rawState,
+				Indicators: payload.rawInd,
+				HudMsg:     rawHudToLog,
+				ReqEvtID:   payload.reqEvtID,
+				ReqDmgID:   payload.reqDmgID,
+				MapID:      st.DetectedID,
+				Mirror:     st.DetectedMirror,
+				MyTeam:     st.DetectedMyTeam,
+				HudClock:   st.HudClockSec,
+			}, metaHint)
+		}
+
+		st.LogSessionID = sessID
+		st.ResumedSession = resumedFlag
+
+		if sessID != "" {
+			p.mu.Lock()
+			needCP := startedNewSession || justResumed || hudChanged || confirmedChanged || spiChanged || resetNewSession || now.Sub(p.lastCheckpointAt) >= 2*time.Second
+			var cp *ActiveMatchCheckpoint
+			if needCP {
+				c := p.buildCheckpointLocked(nowMs, st)
+				cp = &c
+				p.lastCheckpointAt = now
+			}
+			p.mu.Unlock()
+			if cp != nil {
+				_ = store.SaveCheckpoint(*cp)
+			}
+		}
+	}
+
 	p.setLatest(st)
 	return st
 }
 
-func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle, st *model.LiveState, now time.Time) bool {
-	// Detect new-match ID reset on same map dimensions
-	if len(resp.Damage) > 0 && p.lastDmgID > 0 && resp.Damage[len(resp.Damage)-1].ID < p.lastDmgID {
-		savedBounds := p.matchBoundsKey
-		savedCraft := p.lastMatchCraft
-		savedHint := p.lastMatchTeamHint
-		p.resetMatchTrackersLocked()
-		p.matchBoundsKey = savedBounds
-		p.lastMatchCraft = savedCraft
-		p.lastMatchTeamHint = savedHint
+func (p *Poller) verifySameMatchLocked(hasValidMapInfo bool, boundsKey string, hudResp wtHudMsgResp, hudOK bool, now time.Time) bool {
+	if hasValidMapInfo && p.matchBoundsKey != "" && boundsKey != p.matchBoundsKey {
+		return false
+	}
+	age := time.Duration(0)
+	if p.restoredSavedAtMs > 0 {
+		age = now.Sub(time.UnixMilli(p.restoredSavedAtMs))
 	}
 
+	if !hudOK {
+		return age <= 15*time.Minute && (!hasValidMapInfo || p.matchBoundsKey == "" || boundsKey == p.matchBoundsKey)
+	}
+
+	// Damage fingerprint check (primary)
+	if p.lastDmgID > 0 {
+		if len(hudResp.Damage) == 0 {
+			return false
+		}
+		minID, maxID := hudResp.Damage[0].ID, hudResp.Damage[0].ID
+		minTime := hudResp.Damage[0].Time
+		for _, item := range hudResp.Damage {
+			if item.ID < minID {
+				minID = item.ID
+				minTime = item.Time
+			}
+			if item.ID > maxID {
+				maxID = item.ID
+			}
+			if item.ID == p.lastDmgID {
+				return item.Msg == p.lastDmgMsg && item.Time == p.lastDmgTime
+			}
+		}
+		if maxID < p.lastDmgID {
+			return false
+		}
+		if minID > p.lastDmgID {
+			return minTime >= p.hudClockSec && age <= 20*time.Minute
+		}
+		return false
+	}
+
+	// Event fingerprint fallback when no damage lines existed yet
+	if p.lastEvtID > 0 {
+		if len(hudResp.Events) == 0 {
+			return false
+		}
+		minID, maxID := hudResp.Events[0].ID, hudResp.Events[0].ID
+		minTime := hudResp.Events[0].Time
+		for _, item := range hudResp.Events {
+			if item.ID < minID {
+				minID = item.ID
+				minTime = item.Time
+			}
+			if item.ID > maxID {
+				maxID = item.ID
+			}
+			if item.ID == p.lastEvtID {
+				return item.Msg == p.lastEvtMsg && item.Time == p.lastEvtTime
+			}
+		}
+		if maxID < p.lastEvtID {
+			return false
+		}
+		if minID > p.lastEvtID {
+			return minTime >= p.hudClockSec && age <= 20*time.Minute
+		}
+		return false
+	}
+
+	// Early-match fallback before any HUD events/damage exist
+	if hasValidMapInfo && p.matchBoundsKey != "" && boundsKey != p.matchBoundsKey {
+		return false
+	}
+	return age <= 15*time.Minute
+}
+
+func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle, st *model.LiveState, now time.Time, gapCatchup bool) (bool, bool, bool) {
+	// Detect new-match ID reset OR match clock jump backward (same-span 262 km map transition)
+	idReset := len(resp.Damage) > 0 && p.lastDmgID > 0 && resp.Damage[len(resp.Damage)-1].ID < p.lastDmgID
+	clockReset := p.hudClockSec > 120 && len(resp.Damage) > 0 && resp.Damage[len(resp.Damage)-1].Time < p.hudClockSec-60
+	didReset := idReset || clockReset
+	if didReset {
+		p.resetBattleTrackersLocked()
+		if idReset {
+			p.lastDmgID = 0
+			p.lastDmgMsg = ""
+			p.lastDmgTime = 0
+		}
+	}
+
+	hudChanged := false
 	for _, ev := range resp.Events {
 		if ev.ID > p.lastEvtID {
 			p.lastEvtID = ev.ID
+			p.lastEvtMsg = ev.Msg
+			p.lastEvtTime = ev.Time
+			hudChanged = true
 		}
 	}
 
 	isBackfill := !p.hudBootstrapped
+	skipSpatialAttr := isBackfill || gapCatchup
 	p.hudBootstrapped = true
 
 	if len(resp.Damage) == 0 {
-		return false
+		return false, hudChanged, didReset
 	}
 
 	reMatchNeeded := false
@@ -681,6 +1562,12 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 			continue
 		}
 		p.lastDmgID = item.ID
+		p.lastDmgMsg = item.Msg
+		p.lastDmgTime = item.Time
+		hudChanged = true
+		if item.Time > p.hudClockSec {
+			p.hudClockSec = item.Time
+		}
 
 		parsed, ok := ParseHudDamageLine(item.Msg)
 		if !ok {
@@ -711,7 +1598,7 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 					Confidence:   "low",
 					Msg:          item.Msg,
 				}
-				if !isBackfill {
+				if !skipSpatialAttr {
 					if vx, vz, isPl, gotPos := p.blips.consumeNearestVanished(bundle, enemyTeam, parsed.Sam, now); gotPos {
 						death.HasPos = true
 						death.XKm = round3(vx)
@@ -738,29 +1625,36 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 							ev.SiteKey = site.Key
 							ev.SiteLabel = site.Label
 
-							hot := p.hotSams[site.Key]
-							hot.SiteKey = site.Key
-							hot.SiteLabel = site.Label
-							hot.System = site.System
-							hot.XKm = site.XKm
-							hot.ZKm = site.ZKm
-							hot.Kills++
-							hot.LastTimeSec = item.Time
-							hot.LastVictim = parsed.Victim
-							hot.Confidence = conf
-							p.hotSams[site.Key] = hot
-
-							// Live firing proves this site still has an active radar; revive if mis-marked dead.
 							dmg := p.ensureSamDamageLocked(site.Key)
-							radTot, _, _ := countSiteComponents(site)
-							if dmg.radarsKilled >= radTot {
-								dmg.radarsKilled = radTot - 1
-							}
-							dmg.revivedAtSec = item.Time
-							dmg.lastActiveSec = item.Time
-							dmg.lastEvent = item.Msg
-							if conf == "high" || dmg.confidence == "" {
-								dmg.confidence = conf
+							if parsed.Sam.IsLong {
+								hot := p.hotSams[site.Key]
+								hot.SiteKey = site.Key
+								hot.SiteLabel = site.Label
+								hot.System = site.System
+								hot.XKm = site.XKm
+								hot.ZKm = site.ZKm
+								hot.Kills++
+								hot.LastTimeSec = item.Time
+								hot.LastVictim = parsed.Victim
+								hot.Confidence = conf
+								p.hotSams[site.Key] = hot
+
+								// Primary long-range SAM firing proves this site still has an active radar; revive if mis-marked dead.
+								radTot, _, _ := countSiteComponents(site)
+								if dmg.radarsKilled >= radTot {
+									dmg.radarsKilled = radTot - 1
+								}
+								dmg.revivedAtSec = item.Time
+								dmg.lastActiveSec = item.Time
+								dmg.lastEvent = item.Msg
+								if conf == "high" || dmg.confidence == "" {
+									dmg.confidence = conf
+								}
+							} else {
+								// SHORAD cover activity MUST NOT revive a dead parent long-range SAM or mark it HOT.
+								dmg.coverKills++
+								dmg.coverLastActiveSec = item.Time
+								dmg.coverLastEvent = item.Msg
 							}
 						}
 					}
@@ -772,33 +1666,39 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 			}
 
 		case "sam_intercept":
-			// If the player currently has SPI placed on an enemy SAM site matching this system/cover,
-			// credit the live ordnance interception directly to that HOT SAM site!
-			if !isBackfill && st.SPI != nil && st.SPI.TargetKey != "" && bundle != nil && (enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam) {
+			// Only attribute air-launched ordnance intercepts to the player's active SPI site (within 1.5 km).
+			// Never attribute AI ground/SAM duels (e.g. Aster 30, MGM-140, 9M723) to the player's SPI.
+			if !skipSpatialAttr && isAirLaunchedOrdnanceToken(parsed.RawTarget) && st.SPI != nil && st.SPI.TargetKey != "" && st.SPI.DistM <= 1500 && bundle != nil && (enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam) {
 				for _, s := range bundle.SAMs {
 					if s.Key == st.SPI.TargetKey && samSiteMatchesSpec(s, parsed.Sam) {
 						ev.SiteKey = s.Key
 						ev.SiteLabel = s.Label
-						hot := p.hotSams[s.Key]
-						hot.SiteKey = s.Key
-						hot.SiteLabel = s.Label
-						hot.System = s.System
-						hot.XKm = s.XKm
-						hot.ZKm = s.ZKm
-						hot.Intercepts++
-						hot.LastTimeSec = item.Time
-						if hot.Confidence == "" {
-							hot.Confidence = "high"
-						}
-						p.hotSams[s.Key] = hot
 						dmg := p.ensureSamDamageLocked(s.Key)
-						radTot, _, _ := countSiteComponents(s)
-						if dmg.radarsKilled >= radTot {
-							dmg.radarsKilled = radTot - 1
+						if parsed.Sam.IsLong {
+							hot := p.hotSams[s.Key]
+							hot.SiteKey = s.Key
+							hot.SiteLabel = s.Label
+							hot.System = s.System
+							hot.XKm = s.XKm
+							hot.ZKm = s.ZKm
+							hot.Intercepts++
+							hot.LastTimeSec = item.Time
+							if hot.Confidence == "" {
+								hot.Confidence = "high"
+							}
+							p.hotSams[s.Key] = hot
+							radTot, _, _ := countSiteComponents(s)
+							if dmg.radarsKilled >= radTot {
+								dmg.radarsKilled = radTot - 1
+							}
+							dmg.revivedAtSec = item.Time
+							dmg.lastActiveSec = item.Time
+							dmg.lastEvent = item.Msg
+						} else {
+							dmg.coverIntercepts++
+							dmg.coverLastActiveSec = item.Time
+							dmg.coverLastEvent = item.Msg
 						}
-						dmg.revivedAtSec = item.Time
-						dmg.lastActiveSec = item.Time
-						dmg.lastEvent = item.Msg
 						break
 					}
 				}
@@ -819,9 +1719,12 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 					sk.coverKilled++
 				default:
 					sk.radarsKilled++
+					if item.Time > sk.lastRadarKillSec {
+						sk.lastRadarKillSec = item.Time
+					}
 				}
 
-				if !isBackfill && bundle != nil {
+				if !skipSpatialAttr && bundle != nil {
 					var matchedSite model.SamSite
 					attrConf := ""
 					foundSite := false
@@ -832,15 +1735,12 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 						attrConf = "high"
 						foundSite = true
 					}
-					// Priority 2: Active player SPI within 1.5 km of matching site
-					if !foundSite && st.SPI != nil && st.SPI.TargetKey != "" && st.SPI.DistM <= 1500 {
-						for _, s := range bundle.SAMs {
-							if s.Key == st.SPI.TargetKey && (enemyTeam == 0 || s.Team == enemyTeam) && samSiteMatchesSpec(s, parsed.Sam) {
-								matchedSite = s
-								attrConf = "high"
-								foundSite = true
-								break
-							}
+					// Priority 2: SPI Launch-History TOF Matching (ONLY for local player's own kills; zero false pins when ambiguous)
+					if !foundSite && isLocalPlayerHudActor(parsed.Actor, st.PlayerCraft) {
+						if skey, slbl, sconf, ok := matchSpiHistoryForStandoffKill(p.spiHistory, bundle, enemyTeam, parsed.Sam, false, now); ok {
+							matchedSite = model.SamSite{Key: skey, Label: slbl}
+							attrConf = sconf
+							foundSite = true
 						}
 					}
 					// Priority 3: Only one alive matching enemy SAM site remaining on the map
@@ -884,6 +1784,58 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 					}
 				}
 			}
+
+		case "aew_destroyed":
+			isEnemyAew := enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam
+			if isEnemyAew {
+				p.aewKillsTotal++
+				if !skipSpatialAttr && bundle != nil {
+					var matchedAew model.AewRadar
+					attrConf := ""
+					foundAew := false
+
+					if r, ok := p.enemyBlips.consumeNearestVanishedForAew(bundle, enemyTeam, now); ok {
+						matchedAew = r
+						attrConf = "high"
+						foundAew = true
+					}
+					if !foundAew && isLocalPlayerHudActor(parsed.Actor, st.PlayerCraft) {
+						if akey, albl, aconf, ok := matchSpiHistoryForStandoffKill(p.spiHistory, bundle, enemyTeam, parsed.Sam, true, now); ok {
+							matchedAew = model.AewRadar{Key: akey, Label: albl}
+							attrConf = aconf
+							foundAew = true
+						}
+					}
+					if !foundAew {
+						var candidates []model.AewRadar
+						for _, r := range bundle.AEWs {
+							if enemyTeam != 0 && r.Team != enemyTeam {
+								continue
+							}
+							if d := p.aewDamage[r.Key]; d != nil && d.dead {
+								continue
+							}
+							candidates = append(candidates, r)
+						}
+						if len(candidates) == 1 {
+							matchedAew = candidates[0]
+							attrConf = "medium"
+							foundAew = true
+						}
+					}
+
+					if foundAew {
+						ev.SiteKey = matchedAew.Key
+						ev.SiteLabel = matchedAew.Label
+						p.aewDamage[matchedAew.Key] = &aewDamageRec{
+							dead:          true,
+							lastActiveSec: item.Time,
+							lastEvent:     item.Msg,
+							confidence:    attrConf,
+						}
+					}
+				}
+			}
 		}
 
 		p.hudFeed = append([]model.LiveHudEvent{ev}, p.hudFeed...)
@@ -891,7 +1843,7 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 			p.hudFeed = p.hudFeed[:35]
 		}
 	}
-	return reMatchNeeded
+	return reMatchNeeded, hudChanged, didReset
 }
 
 // FetchMapImage proxies http://127.0.0.1:8111/map.img to w.
@@ -930,24 +1882,32 @@ func (p *Poller) FetchMapImage(w http.ResponseWriter) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func (p *Poller) getJSON(ctx context.Context, path string, dst any) error {
+func (p *Poller) getRawJSON(ctx context.Context, path string) ([]byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, p.baseURL+path, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return http.ErrNotSupported
+		return nil, http.ErrNotSupported
 	}
-	return json.NewDecoder(resp.Body).Decode(dst)
+	return io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
+}
+
+func (p *Poller) getJSON(ctx context.Context, path string, dst any) error {
+	raw, err := p.getRawJSON(ctx, path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst)
 }
 
 func (p *Poller) maybeCaptureMapImage(detectedID string, minX, minZ, maxX, maxZ float64) {

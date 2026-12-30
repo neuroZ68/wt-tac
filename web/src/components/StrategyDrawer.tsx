@@ -18,9 +18,7 @@ import {
   Search,
   ShieldCheck,
   Skull,
-  Sparkles,
   Target,
-  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -28,7 +26,10 @@ import { useTacStore } from '../store/useTacStore';
 import type { AircraftProfile, NEMapBundle, UnitSpec } from '../types';
 import { AgentWidgetDock } from './AgentWidgetDock';
 import { LayerManager } from './LayerManager';
+import { InfoTip, SectionHeader, ToggleSwitch } from './ui/InfoTip';
+import { McpLinkIcon, TacIntelIcon } from './ui/TacIcons';
 import { keypadLabel, resolveMapAssetUrls } from '../utils/tactical';
+import { abbreviateSpAA } from '../utils/ordnanceSplash';
 
 const NATIONS = [
   { id: 'all', label: 'All' },
@@ -71,6 +72,7 @@ export const StrategyDrawer: React.FC = () => {
   const tab = useTacStore((s) => s.inspectorTab);
   const drawerOpen = useTacStore((s) => s.drawerOpen);
 
+  const setDrawerOpen = useTacStore((s) => s.setDrawerOpen);
   const setInspectorTab = useTacStore((s) => s.setInspectorTab);
   const selectAirfield = useTacStore((s) => s.selectAirfield);
   const selectTarget = useTacStore((s) => s.selectTarget);
@@ -82,7 +84,7 @@ export const StrategyDrawer: React.FC = () => {
   const setCamera = useTacStore((s) => s.setCamera);
   const setHoveredTargetKey = useTacStore((s) => s.setHoveredTargetKey);
   const clearPlan = useTacStore((s) => s.clearPlan);
-  const setMcpModalOpen = useTacStore((s) => s.setMcpModalOpen);
+  const openMcpModal = useTacStore((s) => s.openMcpModal);
   const addToast = useTacStore((s) => s.addToast);
   const dispatch = useTacStore((s) => s.dispatch);
 
@@ -154,17 +156,20 @@ export const StrategyDrawer: React.FC = () => {
     if (!bundle) return [];
     const sams = (bundle.sams ?? [])
       .filter((s) => s.team !== ui.myTeam)
-      .map((s) => ({ key: s.key, lbl: s.lbl, sub: `${s.sys} · ${s.cov}`, g: s.g, kp: s.kp, x: s.x, z: s.z, elev: s.y, kind: 'sam' as const, sam: s, detail: `Range ${s.rangeKm > 0 ? s.rangeKm.toFixed(0) : s.isLong ? 45 : 18} km · Cover: ${s.cov}` }));
+      .map((s) => ({ key: s.key, lbl: s.lbl, sub: `${s.sys} · ${s.cov}`, g: s.g, kp: s.kp, x: s.x, z: s.z, elev: s.y, kind: 'sam' as const, sam: s, subs: s.subs, runway: undefined as [number, number][] | undefined, detail: `Range ${s.rangeKm > 0 ? s.rangeKm.toFixed(0) : s.isLong ? 45 : 18} km · Cover: ${s.cov}` }));
     const aews = (bundle.aews ?? [])
       .filter((a) => a.team !== ui.myTeam)
-      .map((a) => ({ key: a.key, lbl: a.lbl, sub: a.cls, g: a.g, kp: a.kp, x: a.x, z: a.z, elev: a.y, kind: 'aew' as const, detail: 'Early Warning Radar · 150–200 km detection' }));
+      .map((a) => ({ key: a.key, lbl: a.lbl, sub: a.cls, g: a.g, kp: a.kp, x: a.x, z: a.z, elev: a.y, kind: 'aew' as const, subs: undefined, runway: undefined as [number, number][] | undefined, detail: '150–200 km EWR' }));
     const bases = (bundle.bases ?? [])
       .filter((b) => b.team !== ui.myTeam)
-      .map((b) => ({ key: b.key, lbl: b.lbl, sub: `${b.kind} · AA: ${b.aa}`, g: b.g, kp: b.kp, x: b.x, z: b.z, elev: b.y, kind: 'base' as const, detail: `Defenses: ${b.aa}` }));
+      .map((b) => ({ key: b.key, lbl: b.lbl, sub: `${b.kind} · AA: ${b.aa}`, g: b.g, kp: b.kp, x: b.x, z: b.z, elev: b.y, kind: 'base' as const, subs: b.subs, runway: undefined as [number, number][] | undefined, detail: `AA: ${b.aa}` }));
+    const airfields = (bundle.airfields ?? [])
+      .filter((af) => af.team !== ui.myTeam && !af.car)
+      .map((af) => ({ key: `af:${af.id}`, lbl: af.lbl, sub: `Airfield · ${af.aa || 'SPAA'}`, g: af.g, kp: af.kp, x: af.x, z: af.z, elev: 0, kind: 'airfield' as const, subs: af.subs, runway: af.runway, detail: `${af.subs?.length ?? 0} stationary AA (respawns)` }));
     const ships = (bundle.ships ?? [])
       .filter((sh) => sh.team !== ui.myTeam)
-      .map((sh) => ({ key: sh.key, lbl: sh.name, sub: `${sh.role} · ${sh.rangeKm.toFixed(0)} km AA`, g: sh.g, kp: sh.kp, x: sh.x, z: sh.z, elev: 0, kind: 'ship' as const, detail: `Class: ${sh.cls}` }));
-    return [...sams, ...aews, ...bases, ...ships];
+      .map((sh) => ({ key: sh.key, lbl: sh.name, sub: `${sh.role} · ${sh.rangeKm.toFixed(0)} km AA`, g: sh.g, kp: sh.kp, x: sh.x, z: sh.z, elev: 0, kind: 'ship' as const, subs: undefined, runway: undefined as [number, number][] | undefined, detail: `Class: ${sh.cls}` }));
+    return [...sams, ...aews, ...bases, ...airfields, ...ships];
   }, [bundle, ui.myTeam]);
 
   const selectedTarget = useMemo(
@@ -280,6 +285,39 @@ export const StrategyDrawer: React.FC = () => {
           ctx.fillRect(ux - 3.5, uy - 3.5, 7, 7); ctx.strokeRect(ux - 3.5, uy - 3.5, 7, 7);
         }
       }
+    } else if ((selectedTarget.kind === 'airfield' || selectedTarget.kind === 'base') && selectedTarget.subs && selectedTarget.subs.length > 0) {
+      if (selectedTarget.runway && selectedTarget.runway.length >= 2) {
+        const [r0x, r0y] = toPx(selectedTarget.runway[0][0], selectedTarget.runway[0][1]);
+        const [r1x, r1y] = toPx(selectedTarget.runway[1][0], selectedTarget.runway[1][1]);
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(r0x, r0y); ctx.lineTo(r1x, r1y); ctx.stroke();
+      }
+      ctx.fillStyle = '#38bdf8'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(w / 2, h / 2, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      const perType = new Map<string, number>();
+      for (const sub of selectedTarget.subs) {
+        const [ux, uy] = toPx(selectedTarget.x + sub.dxM / 1000, selectedTarget.z + sub.dzM / 1000);
+        const abbr = abbreviateSpAA(sub.name);
+        const idx = (perType.get(abbr) ?? 0) + 1;
+        perType.set(abbr, idx);
+        const isLR = (sub.rangeKm ?? 0) >= 25;
+        if (isLR) {
+          ctx.fillStyle = '#ef4444'; ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 1.3;
+          ctx.beginPath(); ctx.moveTo(ux, uy - 5.5); ctx.lineTo(ux + 5, uy + 4.5); ctx.lineTo(ux - 5, uy + 4.5); ctx.closePath();
+          ctx.fill(); ctx.stroke();
+          ctx.font = '700 8.5px monospace'; ctx.fillStyle = '#fef08a';
+          ctx.fillText(`${abbr}${idx}`, ux + 6, uy + 3);
+        } else {
+          ctx.fillStyle = (sub.rangeKm ?? 0) >= 20 ? '#fb923c' : '#e879f9';
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.moveTo(ux, uy - 4.5); ctx.lineTo(ux + 4.5, uy); ctx.lineTo(ux, uy + 4.5); ctx.lineTo(ux - 4.5, uy); ctx.closePath();
+          ctx.fill(); ctx.stroke();
+          ctx.font = '700 8.5px monospace'; ctx.fillStyle = '#f5d0fe';
+          ctx.fillText(`${abbr}${idx}`, ux + 6, uy + 3);
+        }
+      }
     } else {
       ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(w / 2, h / 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -328,8 +366,18 @@ export const StrategyDrawer: React.FC = () => {
     const q = dirQuery.trim().toLowerCase();
     if (dirFilter === 'airfields') {
       return (bundle.airfields ?? [])
-        .filter((a) => !q || `${a.lbl} ${a.g}`.toLowerCase().includes(q))
-        .map((a) => ({ key: a.id, isAf: true, lbl: a.lbl, sub: `${a.team === ui.myTeam ? 'Friendly' : 'Enemy'}${a.car ? ' · Carrier' : ''}`, g: a.g, kp: a.kp, x: a.x, z: a.z }));
+        .filter((a) => !q || `${a.lbl} ${a.g} ${a.aa || ''}`.toLowerCase().includes(q))
+        .map((a) => ({
+          key: a.id,
+          isAf: true,
+          isEnemyLandAf: a.team !== ui.myTeam && !a.car,
+          lbl: a.lbl,
+          sub: `${a.team === ui.myTeam ? 'Friendly' : 'Enemy'}${a.car ? ' · Carrier' : a.aa && a.aa !== 'None' ? ` · ${a.aa}` : ''}`,
+          g: a.g,
+          kp: a.kp,
+          x: a.x,
+          z: a.z,
+        }));
     }
     return allTargets
       .filter((t) => {
@@ -340,21 +388,28 @@ export const StrategyDrawer: React.FC = () => {
         if (!q) return true;
         return `${t.lbl} ${t.sub} ${t.g}-kp${t.kp}`.toLowerCase().includes(q);
       })
-      .map((t) => ({ key: t.key, isAf: false, lbl: t.lbl, sub: t.sub, g: t.g, kp: t.kp, x: t.x, z: t.z }));
+      .map((t) => ({ key: t.key, isAf: false, isEnemyLandAf: false, lbl: t.lbl, sub: t.sub, g: t.g, kp: t.kp, x: t.x, z: t.z }));
   })();
 
   return (
-    <aside
-      className="w-[360px] shrink-0 h-full border-l flex flex-col overflow-hidden z-20"
-      style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
-    >
-      {/* Clean 4-Tab Bar */}
-      <div className="p-2 border-b shrink-0" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-        <div className="grid grid-cols-4 gap-1 text-[11px]">
+    <>
+      {drawerOpen && (
+        <div
+          onClick={() => setDrawerOpen(false)}
+          className="fixed inset-0 bg-black/45 z-20 xl:hidden"
+        />
+      )}
+      <aside
+        className="fixed inset-y-12 right-0 w-[min(380px,92vw)] shadow-2xl border-l flex flex-col overflow-hidden z-30 xl:static xl:inset-auto xl:w-[360px] xl:h-full xl:shrink-0 xl:shadow-none xl:z-20"
+        style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+      >
+        {/* Clean 4-Tab Bar */}
+        <div className="p-2 border-b shrink-0 flex items-center gap-1.5" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+          <div className="grid grid-cols-4 gap-1 text-[11px] flex-1">
           {(
             [
               { id: 'inspect', label: 'Inspect', icon: <Crosshair className="w-3.5 h-3.5" /> },
-              { id: 'ai', label: widgetCount > 0 ? `AI (${widgetCount})` : 'AI Brief', icon: <Sparkles className="w-3.5 h-3.5" /> },
+              { id: 'ai', label: widgetCount > 0 ? `AI (${widgetCount})` : 'AI Brief', icon: <TacIntelIcon className="w-3.5 h-3.5" /> },
               { id: 'layers', label: 'Layers', icon: <Layers className="w-3.5 h-3.5" /> },
               { id: 'specs', label: 'Specs', icon: <Database className="w-3.5 h-3.5" /> },
             ] as { id: 'inspect' | 'ai' | 'layers' | 'specs'; label: string; icon: React.ReactNode }[]
@@ -376,8 +431,16 @@ export const StrategyDrawer: React.FC = () => {
               </button>
             );
           })}
+          </div>
+          <button
+            onClick={() => setDrawerOpen(false)}
+            title="Close Panel"
+            className="xl:hidden p-1.5 rounded-md border shrink-0 cursor-pointer"
+            style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
-      </div>
 
       {/* Tab Content */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
@@ -399,11 +462,17 @@ export const StrategyDrawer: React.FC = () => {
                         <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-500/20 text-red-300 uppercase">Dead</span>
                       ) : (() => {
                         const st = live.inMatch ? live.samStatuses?.[selectedTarget.key] : undefined;
-                        if (!st) return null;
-                        if (st.status === 'hot') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-500/25 border border-red-400/60 text-red-200 uppercase">HOT ☠{st.kills}</span>;
-                        if (st.status === 'alive') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 uppercase">LIVE</span>;
-                        if (st.status === 'degraded') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 border border-amber-400/60 text-amber-200 uppercase">DMG {st.radarsKilled}/{st.radarsTotal}R</span>;
-                        if (st.status === 'dead') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-slate-500/25 text-slate-300 uppercase">DEAD</span>;
+                        if (st) {
+                          if (st.status === 'hot') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-500/25 border border-red-400/60 text-red-200 uppercase">HOT ☠{st.kills}</span>;
+                          if (st.status === 'alive') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 uppercase">LIVE</span>;
+                          if (st.status === 'degraded') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 border border-amber-400/60 text-amber-200 uppercase">DMG {st.radarsKilled}/{st.radarsTotal}R</span>;
+                          if (st.status === 'dead') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-slate-500/25 text-slate-300 uppercase">{st.coverHot ? 'DEAD · SHORAD' : 'DEAD'}</span>;
+                        }
+                        const ast = live.inMatch ? live.aewStatuses?.[selectedTarget.key] : undefined;
+                        if (ast) {
+                          if (ast.status === 'alive') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-500/20 border border-purple-400/60 text-purple-200 uppercase">LIVE</span>;
+                          if (ast.status === 'dead') return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-slate-500/25 text-slate-300 uppercase">DEAD</span>;
+                        }
                         return null;
                       })()}
                     </div>
@@ -414,8 +483,8 @@ export const StrategyDrawer: React.FC = () => {
                       void navigator.clipboard?.writeText(`${selectedTarget.g}-KP${selectedTarget.kp}`);
                       addToast({ title: 'Copied Grid-KP', message: `${selectedTarget.g}-KP${selectedTarget.kp}`, level: 'info' });
                     }}
-                    className="px-2 py-1 rounded border text-[10px] font-mono-tac font-bold text-amber-300 cursor-pointer hover:brightness-110 shrink-0 flex items-center gap-1"
-                    style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
+                    className="px-2 py-1 rounded border text-[10px] font-mono-tac font-bold cursor-pointer hover:brightness-110 shrink-0 flex items-center gap-1"
+                    style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--tone-amber)' }}
                     title="Click to copy WT Grid-KP"
                   >
                     <span>{selectedTarget.g}-KP{selectedTarget.kp}</span>
@@ -424,15 +493,19 @@ export const StrategyDrawer: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {selectedTarget.kind === 'sam' && (
+                  {selectedTarget.kind !== 'ship' && (
                     <button
                       onClick={() => startPoiGuide(selectedTarget.key)}
-                      title="Launch Precision POI Guidance Mode (auto-zooms onto radars first with bomb splash circle)"
+                      title="Launch Precision POI Guidance Mode (auto-zooms onto target with bomb splash circle)"
                       className="flex-1 py-1.5 px-2 rounded border text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer hover:brightness-115"
-                      style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
+                      style={{ backgroundColor: 'rgba(16,185,129,0.16)', borderColor: '#10b981', color: 'var(--tone-emerald)' }}
                     >
                       <Target className="w-3.5 h-3.5" />
-                      <span>Guide POI</span>
+                      <span>
+                        {selectedTarget.kind === 'airfield' && (selectedTarget.subs?.length ?? 0) > 0
+                          ? `Guide AA (${selectedTarget.subs?.length})`
+                          : 'Guide POI'}
+                      </span>
                     </button>
                   )}
                   <button
@@ -441,7 +514,7 @@ export const StrategyDrawer: React.FC = () => {
                     style={{
                       backgroundColor: killedSet.has(selectedTarget.key) ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
                       borderColor: killedSet.has(selectedTarget.key) ? '#10b981' : '#ef4444',
-                      color: killedSet.has(selectedTarget.key) ? '#6ee7b7' : '#fca5a5',
+                      color: killedSet.has(selectedTarget.key) ? 'var(--tone-emerald)' : 'var(--tone-rose)',
                     }}
                   >
                     {killedSet.has(selectedTarget.key) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Skull className="w-3.5 h-3.5" />}
@@ -460,7 +533,18 @@ export const StrategyDrawer: React.FC = () => {
                 {/* Local Pad Blueprint Canvas */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span className="font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Pad Blueprint</span>
+                    <span className="font-bold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--muted)' }}>
+                      <span>Pad Blueprint</span>
+                      <InfoTip
+                        title="Pad Blueprint"
+                        content={
+                          <div className="space-y-0.5 text-[10.5px]">
+                            <div>High-zoom layout (1.2k / 3k / 6k span) for exact POI placement.</div>
+                            <div><b className="text-amber-300">T</b> Track · <b className="text-sky-300">S</b> Search · <b className="text-red-400">■</b> TEL · <b className="text-fuchsia-300">◆</b> SHORAD · <b className="text-red-400">▲</b> 30k AA</div>
+                          </div>
+                        }
+                      />
+                    </span>
                     <div className="flex items-center gap-1">
                       {([1200, 3000, 6000] as const).map((sp) => (
                         <button
@@ -485,12 +569,29 @@ export const StrategyDrawer: React.FC = () => {
                   />
                   <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--muted)' }}>
                     <span>
-                      <b className="text-amber-300">T</b> Trk · <b className="text-sky-300">S</b> Src · <b className="text-red-400">■</b> TEL · <b className="text-fuchsia-300">◆</b> Cov
+                      {selectedTarget.kind === 'airfield' || selectedTarget.kind === 'base' ? (
+                        <>
+                          <b className="text-red-400">▲</b> 30k AA · <b className="text-orange-300">◆</b> 23k · <b className="text-fuchsia-300">◆</b> SHORAD
+                        </>
+                      ) : (
+                        <>
+                          <b className="text-amber-300">T</b> Trk · <b className="text-sky-300">S</b> Src · <b className="text-red-400">■</b> TEL · <b className="text-fuchsia-300">◆</b> Cov
+                        </>
+                      )}
                     </span>
-                    <label className="flex items-center gap-1 cursor-pointer">
-                      <input type="checkbox" checked={ui.layers.padSplash} onChange={() => toggleLayer('padSplash')} className="accent-emerald-400" />
-                      <span>65m Guide</span>
-                    </label>
+                    <div
+                      onClick={() => toggleLayer('padSplash')}
+                      className="flex items-center gap-1.5 cursor-pointer select-none"
+                    >
+                      <ToggleSwitch
+                        size="xs"
+                        accent="emerald"
+                        checked={Boolean(ui.layers.padSplash)}
+                        onChange={(next) => toggleLayer('padSplash', next)}
+                        label="65m splash guide"
+                      />
+                      <span>65m</span>
+                    </div>
                   </div>
                 </div>
 
@@ -506,8 +607,8 @@ export const StrategyDrawer: React.FC = () => {
                   </div>
                   {matchedSpec && (
                     <div className="grid grid-cols-3 gap-1 pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
-                      <div>Nom <b className="text-cyan-300">{(matchedSpec.nominal_range_m / 1000).toFixed(0)}k</b></div>
-                      <div>Max <b className="text-orange-300">{(matchedSpec.max_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Nom <b style={{ color: 'var(--tone-cyan)' }}>{(matchedSpec.nominal_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Max <b style={{ color: 'var(--tone-orange)' }}>{(matchedSpec.max_range_m / 1000).toFixed(0)}k</b></div>
                       <div>Rld <b>{matchedSpec.reload_seconds.toFixed(1)}s</b></div>
                     </div>
                   )}
@@ -556,7 +657,7 @@ export const StrategyDrawer: React.FC = () => {
                 <input
                   value={dirQuery}
                   onChange={(e) => setDirQuery(e.target.value)}
-                  placeholder="Filter by name or grid (e.g. D4)..."
+                  placeholder="Filter name or grid…"
                   className="w-full pl-6 pr-2 py-1 rounded border text-[11px] outline-none"
                   style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                 />
@@ -572,8 +673,12 @@ export const StrategyDrawer: React.FC = () => {
                       onMouseEnter={() => { if (!it.isAf) setHoveredTargetKey(it.key); }}
                       onMouseLeave={() => setHoveredTargetKey(null)}
                       onClick={() => {
-                        if (it.isAf) selectAirfield(it.key);
-                        else selectTarget(it.key);
+                        if (it.isAf) {
+                          selectAirfield(it.key);
+                          if (it.isEnemyLandAf) selectTarget(`af:${it.key}`);
+                        } else {
+                          selectTarget(it.key);
+                        }
                         setCamera(it.x, it.z, Math.max(ui.camera.zoom, 3.0));
                       }}
                       className="w-full text-left p-1.5 rounded border flex items-center justify-between gap-2 cursor-pointer hover:brightness-110"
@@ -588,17 +693,23 @@ export const StrategyDrawer: React.FC = () => {
                           <span className={`font-semibold text-[11px] truncate ${dead ? 'line-through' : ''}`}>{it.lbl}</span>
                           {!it.isAf && live.inMatch && (() => {
                             const st = live.samStatuses?.[it.key];
-                            if (!st) return null;
-                            if (st.status === 'hot') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-red-500/25 text-red-300 shrink-0">HOT</span>;
-                            if (st.status === 'alive') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-emerald-500/20 text-emerald-300 shrink-0">LIVE</span>;
-                            if (st.status === 'degraded') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-amber-500/20 text-amber-200 shrink-0">DMG</span>;
-                            if (st.status === 'dead') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-slate-500/25 text-slate-300 shrink-0">DEAD</span>;
+                            if (st) {
+                              if (st.status === 'hot') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-red-500/25 text-red-300 shrink-0">HOT</span>;
+                              if (st.status === 'alive') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-emerald-500/20 text-emerald-300 shrink-0">LIVE</span>;
+                              if (st.status === 'degraded') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-amber-500/20 text-amber-200 shrink-0">DMG</span>;
+                              if (st.status === 'dead') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-slate-500/25 text-slate-300 shrink-0">DEAD</span>;
+                            }
+                            const ast = live.aewStatuses?.[it.key];
+                            if (ast) {
+                              if (ast.status === 'alive') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-purple-500/20 text-purple-200 shrink-0">LIVE</span>;
+                              if (ast.status === 'dead') return <span className="px-1 rounded text-[8px] font-mono-tac font-bold bg-slate-500/25 text-slate-300 shrink-0">DEAD</span>;
+                            }
                             return null;
                           })()}
                         </div>
                         <div className="text-[9px] truncate" style={{ color: 'var(--muted)' }}>{it.sub}</div>
                       </div>
-                      <span className="font-mono-tac text-[10px] text-amber-300 shrink-0">{it.g}-KP{it.kp}</span>
+                      <span className="font-mono-tac text-[10px] shrink-0" style={{ color: 'var(--tone-amber)' }}>{it.g}-KP{it.kp}</span>
                     </button>
                   );
                 })}
@@ -615,7 +726,11 @@ export const StrategyDrawer: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] uppercase tracking-wider font-bold flex items-center gap-1" style={{ color: 'var(--muted)' }}>
                   <Plane className="w-3 h-3 text-cyan-400" />
-                  <span>Aircraft Context (BR 9.7+)</span>
+                  <span>Aircraft</span>
+                  <InfoTip
+                    title="Aircraft Context"
+                    content={`${aircraftCatalog.length} jets (BR 9.7+). Sets ruler cruise speed, weapon profiles, and AI route briefing context.`}
+                  />
                 </span>
                 <div className="flex items-center gap-1">
                   {selectedAircraft && (
@@ -691,7 +806,7 @@ export const StrategyDrawer: React.FC = () => {
                   className="p-2 rounded border text-[11px] cursor-pointer hover:brightness-110 flex items-center justify-between"
                   style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                 >
-                  <span>Pick your jet for ruler speed &amp; AI briefing prompt</span>
+                  <span>Select aircraft…</span>
                   <Search className="w-3.5 h-3.5 text-cyan-400" />
                 </div>
               )}
@@ -786,45 +901,49 @@ export const StrategyDrawer: React.FC = () => {
             {/* External-AI Route Card (Empty Gate vs Published Plan) */}
             {!plan ? (
               <div
-                className="p-3.5 rounded-lg border space-y-3"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--accent)' }}
+                className="p-3 rounded-lg border space-y-2.5"
+                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
               >
-                <div className="flex items-start gap-2.5">
-                  <div className="p-2 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 shrink-0">
-                    <Cpu className="w-4 h-4" />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="font-bold text-xs text-cyan-200">External AI Required for Routing</div>
-                    <p className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                      Built-in heuristic route generation is disabled. Tactical routes are authored by an external AI with deep War Thunder knowledge (Antigravity, Claude Code, or Codex) using MCP tool <code className="font-mono-tac text-cyan-300">map_publish_route</code> after auditing terrain ridges &amp; SAM LOS.
-                    </p>
-                  </div>
+                <SectionHeader
+                  icon={<Cpu className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />}
+                  title="AI Route"
+                  tipTitle="External AI Routing"
+                  tip={
+                    <>
+                      Built-in heuristic routing is disabled. External AIs (Antigravity, Claude Code, Codex) author routes via{' '}
+                      <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>map_publish_route</code>{' '}
+                      after auditing 16-bit terrain ridges &amp; SAM LOS.
+                    </>
+                  }
+                />
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  No active route
                 </div>
 
                 <div className="flex gap-2">
                   <button
                     onClick={handleCopyBriefPrompt}
-                    className="flex-1 py-2 rounded-md font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110"
+                    className="flex-1 py-1.5 rounded-md font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110"
                     style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
                   >
                     {copiedPrompt ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedPrompt ? 'Copied Prompt!' : 'Copy Briefing Prompt'}</span>
+                    <span>{copiedPrompt ? 'Copied!' : 'Copy Prompt'}</span>
                   </button>
                   <button
-                    onClick={() => setMcpModalOpen(true)}
-                    className="px-3 py-2 rounded-md border font-bold text-[11px] flex items-center gap-1 cursor-pointer hover:brightness-110"
+                    onClick={() => openMcpModal('mcp')}
+                    className="px-3 py-1.5 rounded-md border font-bold text-[11px] flex items-center gap-1 cursor-pointer hover:brightness-110"
                     style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                   >
-                    <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                    <McpLinkIcon className="w-3.5 h-3.5 text-cyan-400" />
                     <span>MCP</span>
                   </button>
                 </div>
 
                 {ui.mcpLog.length > 0 && (
-                  <div className="pt-2 border-t text-[10px] font-mono-tac space-y-1" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                    <div className="uppercase font-bold text-[9px]">Recent MCP Activity</div>
+                  <div className="pt-2 border-t text-[10px] font-mono-tac space-y-1" style={{ borderColor: 'var(--hairline)', color: 'var(--muted)' }}>
+                    <div className="uppercase font-bold text-[9px]">Recent MCP</div>
                     {ui.mcpLog.slice(0, 3).map((ev, i) => (
-                      <div key={i} className="truncate"><span className="text-cyan-300">{ev.tool}</span> · {ev.summary}</div>
+                      <div key={i} className="truncate"><span style={{ color: 'var(--tone-cyan)' }}>{ev.tool}</span> · {ev.summary}</div>
                     ))}
                   </div>
                 )}
@@ -896,8 +1015,12 @@ export const StrategyDrawer: React.FC = () => {
                 ))}
 
                 <div className="space-y-1">
-                  <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Waypoints ({plan.waypoints.length}) · {plan.totalDistKm.toFixed(1)} km · TOF {Math.round(plan.missileTofSec)}s
+                  <div className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--muted)' }}>
+                    <span>Waypoints ({plan.waypoints.length}) · {plan.totalDistKm.toFixed(1)} km · TOF {Math.round(plan.missileTofSec)}s</span>
+                    <InfoTip
+                      title="Physics Audit"
+                      content="SHORAD Crossings counts legs exposed to short-range AA. Masked % measures terrain occlusion along the route. Min Clear is the closest unmasked approach to any live enemy SAM."
+                    />
                   </div>
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {plan.waypoints.map((wp) => (
@@ -924,7 +1047,7 @@ export const StrategyDrawer: React.FC = () => {
                   <div className="space-y-1">
                     <div className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--muted)' }}>
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>AI Cockpit Checklist</span>
+                      <span>Checklist</span>
                     </div>
                     <ol className="space-y-1 text-[11px] list-decimal list-inside">
                       {plan.steps.map((st, idx) => <li key={idx} className="leading-snug">{st}</li>)}
@@ -954,7 +1077,7 @@ export const StrategyDrawer: React.FC = () => {
                   color: specsMode === 'units' ? 'var(--accent)' : 'var(--muted)',
                 }}
               >
-                SAM / Ship Specs
+                Units
               </button>
               <button
                 onClick={() => setSpecsMode('aircraft')}
@@ -973,7 +1096,7 @@ export const StrategyDrawer: React.FC = () => {
               type="text"
               value={specFilter}
               onChange={(e) => setSpecFilter(e.target.value)}
-              placeholder={specsMode === 'units' ? 'Filter SAMs/ships (pantsir, samp, halsey)...' : 'Filter jets (F-16, Su-30, A-10, J-16)...'}
+              placeholder={specsMode === 'units' ? 'Filter units…' : 'Filter aircraft…'}
               className="w-full px-2.5 py-1.5 rounded border text-xs outline-none"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
             />
@@ -987,12 +1110,12 @@ export const StrategyDrawer: React.FC = () => {
                       <span className="text-[10px] font-mono-tac px-1 rounded" style={{ backgroundColor: 'var(--panel)', color: 'var(--accent)' }}>{sp.unit_type}</span>
                     </div>
                     <div className="grid grid-cols-3 gap-1 text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
-                      <div>Nom: <b className="text-slate-200">{(sp.nominal_range_m / 1000).toFixed(0)}k</b></div>
-                      <div>Max: <b className="text-slate-200">{(sp.max_range_m / 1000).toFixed(0)}k</b></div>
-                      <div>Spd: <b className="text-slate-200">{Math.round(sp.max_speed_kph)}</b></div>
-                      <div>Ch: <b className="text-slate-200">{sp.target_channels ?? '-'}</b></div>
-                      <div>Rld: <b className="text-slate-200">{sp.reload_seconds.toFixed(1)}s</b></div>
-                      <div>Ammo: <b className="text-slate-200">{sp.ammo_count}</b></div>
+                      <div>Nom: <b style={{ color: 'var(--text)' }}>{(sp.nominal_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Max: <b style={{ color: 'var(--text)' }}>{(sp.max_range_m / 1000).toFixed(0)}k</b></div>
+                      <div>Spd: <b style={{ color: 'var(--text)' }}>{Math.round(sp.max_speed_kph)}</b></div>
+                      <div>Ch: <b style={{ color: 'var(--text)' }}>{sp.target_channels ?? '-'}</b></div>
+                      <div>Rld: <b style={{ color: 'var(--text)' }}>{sp.reload_seconds.toFixed(1)}s</b></div>
+                      <div>Ammo: <b style={{ color: 'var(--text)' }}>{sp.ammo_count}</b></div>
                     </div>
                   </div>
                 ))}
@@ -1024,5 +1147,6 @@ export const StrategyDrawer: React.FC = () => {
         )}
       </div>
     </aside>
+    </>
   );
 };

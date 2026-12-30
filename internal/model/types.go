@@ -396,9 +396,11 @@ type TrendsReport struct {
 // Nuclear Escalation & Map Data Models
 
 type SubUnitOffset struct {
-	DxM  float64 `json:"dxM"`
-	DzM  float64 `json:"dzM"`
-	Role string  `json:"role"` // L=Launcher, T=Tracker/FCS, S=Search, C=Cover(Pantsir/Crotale)
+	DxM     float64 `json:"dxM"`
+	DzM     float64 `json:"dzM"`
+	Role    string  `json:"role"`              // L=Launcher, T=Tracker/FCS, S=Search, C=Cover(Pantsir/Crotale), A=Airfield/Base SPAA
+	Name    string  `json:"name,omitempty"`    // Short display name e.g. HQ-11, SPYDER AIO, Pantsir-S1, Crotale NG, 2S6 Tunguska
+	RangeKm float64 `json:"rangeKm,omitempty"` // Threat range in km (e.g. 30, 23, 15, 12) for priority sorting
 }
 
 type SamSite struct {
@@ -420,17 +422,18 @@ type SamSite struct {
 }
 
 type BaseTarget struct {
-	Key   string  `json:"key"`
-	ID    string  `json:"id"`
-	Label string  `json:"lbl"`
-	Kind  string  `json:"kind"` // Assembly Area | Fuel Depot | Ammo Depot | Strongpoint | TBM
-	Team  int     `json:"team"`
-	XKm   float64 `json:"x"`
-	ZKm   float64 `json:"z"`
-	ElevM float64 `json:"y"`
-	Grid  string  `json:"g"`
-	Keypad int    `json:"kp"`
-	AADesc string `json:"aa"`
+	Key    string          `json:"key"`
+	ID     string          `json:"id"`
+	Label  string          `json:"lbl"`
+	Kind   string          `json:"kind"` // Assembly Area | Fuel Depot | Ammo Depot | Strongpoint | TBM
+	Team   int             `json:"team"`
+	XKm    float64         `json:"x"`
+	ZKm    float64         `json:"z"`
+	ElevM  float64         `json:"y"`
+	Grid   string          `json:"g"`
+	Keypad int             `json:"kp"`
+	AADesc string          `json:"aa"`
+	Subs   []SubUnitOffset `json:"subs,omitempty"`
 }
 
 type AewRadar struct {
@@ -461,15 +464,17 @@ type ShipUnit struct {
 }
 
 type AirfieldSite struct {
-	ID        string       `json:"id"`
-	Label     string       `json:"lbl"`
-	Team      int          `json:"team"`
-	IsCarrier bool         `json:"car"`
-	XKm       float64      `json:"x"`
-	ZKm       float64      `json:"z"`
-	Grid      string       `json:"g"`
-	Keypad    int          `json:"kp"`
-	Runway    [][2]float64 `json:"runway,omitempty"`
+	ID        string          `json:"id"`
+	Label     string          `json:"lbl"`
+	Team      int             `json:"team"`
+	IsCarrier bool            `json:"car"`
+	XKm       float64         `json:"x"`
+	ZKm       float64         `json:"z"`
+	Grid      string          `json:"g"`
+	Keypad    int             `json:"kp"`
+	Runway    [][2]float64    `json:"runway,omitempty"`
+	AADesc    string          `json:"aa,omitempty"`
+	Subs      []SubUnitOffset `json:"subs,omitempty"`
 }
 
 type ConvoyLane struct {
@@ -869,22 +874,43 @@ type LiveSamStatus struct {
 	Kills           int     `json:"kills"`
 	Intercepts      int     `json:"intercepts"`
 	SpottedLive     bool    `json:"spottedLive"`
-	LastActiveSec   int     `json:"lastActiveSec,omitempty"`
-	LastEvent       string  `json:"lastEvent,omitempty"`
-	Confidence      string  `json:"confidence,omitempty"` // high | medium | low
+	LastActiveSec      int     `json:"lastActiveSec,omitempty"`
+	LastActiveAgeSec   int     `json:"lastActiveAgeSec,omitempty"`
+	CoverHot           bool    `json:"coverHot,omitempty"`
+	CoverLastActiveSec int     `json:"coverLastActiveSec,omitempty"`
+	StatusReason       string  `json:"statusReason,omitempty"`
+	LastEvent          string  `json:"lastEvent,omitempty"`
+	Confidence         string  `json:"confidence,omitempty"` // high | medium | low
 }
 
 // LiveSamSystemSummary aggregates team-wide attrition per SAM system class (including unattributed kills).
 type LiveSamSystemSummary struct {
-	System          string `json:"system"`
-	SitesTotal      int    `json:"sitesTotal"`
-	HotCount        int    `json:"hotCount"`
-	AliveCount      int    `json:"aliveCount"`
-	DegradedCount   int    `json:"degradedCount"`
-	DeadCount       int    `json:"deadCount"`
-	RadarsKilled    int    `json:"radarsKilled"`
-	LaunchersKilled int    `json:"launchersKilled"`
-	CoverKilled     int    `json:"coverKilled"`
+	System                   string `json:"system"`
+	SitesTotal               int    `json:"sitesTotal"`
+	HotCount                 int    `json:"hotCount"`
+	AliveCount               int    `json:"aliveCount"`
+	DegradedCount            int    `json:"degradedCount"`
+	DeadCount                int    `json:"deadCount"`
+	RadarsTotal              int    `json:"radarsTotal"`
+	RadarsKilled             int    `json:"radarsKilled"`
+	RadarsRemaining          int    `json:"radarsRemaining"`
+	UnattributedRadarsKilled int    `json:"unattributedRadarsKilled"`
+	LaunchersKilled          int    `json:"launchersKilled"`
+	CoverKilled              int    `json:"coverKilled"`
+}
+
+// LiveAewStatus tracks real-time liveness for one enemy AEW radar site.
+type LiveAewStatus struct {
+	SiteKey       string  `json:"siteKey"`
+	SiteLabel     string  `json:"siteLabel"`
+	Grid          string  `json:"grid"`
+	XKm           float64 `json:"xKm"`
+	ZKm           float64 `json:"zKm"`
+	Status        string  `json:"status"` // alive | dead | unknown
+	SpottedLive   bool    `json:"spottedLive"`
+	LastActiveSec int     `json:"lastActiveSec,omitempty"`
+	LastEvent     string  `json:"lastEvent,omitempty"`
+	Confidence    string  `json:"confidence,omitempty"` // high | medium | extinct
 }
 
 type LiveState struct {
@@ -906,6 +932,9 @@ type LiveState struct {
 	HotSams          map[string]LiveHotSam    `json:"hotSams,omitempty"`
 	SamStatuses      map[string]LiveSamStatus `json:"samStatuses,omitempty"`
 	SamSystemSummary []LiveSamSystemSummary   `json:"samSystemSummary,omitempty"`
+	AewStatuses      map[string]LiveAewStatus `json:"aewStatuses,omitempty"`
+	AewKillsTotal    int                      `json:"aewKillsTotal,omitempty"`
+	HudClockSec      int                      `json:"hudClockSec,omitempty"`
 	LiveDeaths       []LiveSamDeath           `json:"liveDeaths,omitempty"`
 	HudFeed          []LiveHudEvent           `json:"hudFeed,omitempty"`
 	PlayerXKm        float64                  `json:"playerXKm"`
@@ -919,6 +948,49 @@ type LiveState struct {
 	FuelKg           float64                  `json:"fuelKg"`
 	Objects          []LiveObj                `json:"objects"`
 	UpdatedAt        int64                    `json:"updatedAt"`
+	LogSessionID     string                   `json:"logSessionId,omitempty"`
+	ResumedSession   bool                     `json:"resumedSession,omitempty"`
+}
+
+// LiveLogSessionMeta summarizes a persisted Port 8111 raw telemetry session on disk.
+type LiveLogSessionMeta struct {
+	ID             string `json:"id"`
+	StartedAtMs    int64  `json:"startedAtMs"`
+	UpdatedAtMs    int64  `json:"updatedAtMs"`
+	EndedAtMs      int64  `json:"endedAtMs,omitempty"`
+	Active         bool   `json:"active"`
+	MapID          string `json:"mapId,omitempty"`
+	MapName        string `json:"mapName,omitempty"`
+	Mirror         bool   `json:"mirror,omitempty"`
+	MyTeam         int    `json:"myTeam,omitempty"`
+	Craft          string `json:"craft,omitempty"`
+	HudClockSec    int    `json:"hudClockSec,omitempty"`
+	TickCount      int64  `json:"tickCount"`
+	HudEventCount  int64  `json:"hudEventCount"`
+	LastSeq        int64  `json:"lastSeq"`
+	Segments       int    `json:"segments"`
+	PrunedSegments int    `json:"prunedSegments,omitempty"`
+	ResumedCount   int    `json:"resumedCount,omitempty"`
+	SizeBytes      int64  `json:"sizeBytes"`
+}
+
+// LiveLogStatus reports rolling quota usage, configuration, and saved 8111 sessions.
+type LiveLogStatus struct {
+	Enabled         bool                 `json:"enabled"`
+	LogDir          string               `json:"logDir"`
+	MaxMB           int                  `json:"maxMB"`
+	MaxBytes        int64                `json:"maxBytes"`
+	UsedBytes       int64                `json:"usedBytes"`
+	UsedMB          float64              `json:"usedMB"`
+	UsagePct        float64              `json:"usagePct"`
+	SessionCount    int                  `json:"sessionCount"`
+	ActiveSessionID string               `json:"activeSessionId,omitempty"`
+	ResumedSession  bool                 `json:"resumedSession,omitempty"`
+	HasCheckpoint   bool                 `json:"hasCheckpoint"`
+	PrunedFiles     int64                `json:"prunedFiles"`
+	PrunedBytes     int64                `json:"prunedBytes"`
+	LastPrunedAtMs  int64                `json:"lastPrunedAtMs,omitempty"`
+	Sessions        []LiveLogSessionMeta `json:"sessions"`
 }
 
 // Agentic Dynamic UI & Custom Layer Primitives (Controlled Live via MCP!)

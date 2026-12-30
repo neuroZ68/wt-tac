@@ -38,13 +38,17 @@ func InferTeamFromCraft(craft string) int {
 	if c == "" {
 		return 0
 	}
+	// Nuke killstreak aircraft can spawn for either team in Nuclear Escalation.
+	if strings.Contains(c, "killstreak") {
+		return 0
+	}
 	// Explicit nation suffixes take priority for export aircraft (e.g. German MiG-29G, ROC F-16 MLU).
 	for _, tok := range []string{"_china", "_cn", "_plaa", "_ussr", "_ru", "f_16a_block_20_mlu", "mirage_2000_5ei"} {
 		if strings.Contains(c, tok) {
 			return 1
 		}
 	}
-	for _, tok := range []string{"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan", "_sweden", "_israel", "_hungary", "_finland", "_poland", "_belgium", "_netherlands", "_norway", "_canada", "_australia", "_spain", "_switzerland", "_south_africa", "mig_29g", "mig_29_9_12_g", "su_30mkm", "su_22um3k"} {
+	for _, tok := range []string{"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan", "_sweden", "_israel", "_hungary", "_finland", "_poland", "_belgium", "_netherlands", "_norway", "_canada", "_australia", "_spain", "_switzerland", "_south_africa", "mig_29g", "mig_29_9_12_g", "su_22um3k"} {
 		if strings.Contains(c, tok) {
 			return 2
 		}

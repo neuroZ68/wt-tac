@@ -20,9 +20,14 @@ import type {
   TrendsReport,
   UIState,
   UnitSpec,
+  UpdateStatus,
   WSMessage,
 } from '../types';
-import { buildPoiSubTargets, recommendOrdnanceForCraft } from '../utils/ordnanceSplash';
+import {
+  buildPoiSubTargetsForTarget,
+  recommendOrdnanceForCraft,
+  resolveGuidedTarget,
+} from '../utils/ordnanceSplash';
 
 const DEFAULT_UI_STATE: UIState = {
   version: 0,
@@ -146,6 +151,13 @@ interface TacStore {
   loadingLos: boolean;
   toasts: ToastItem[];
   mcpModalOpen: boolean;
+  mcpModalTab: 'mcp' | 'mobile';
+  updateModalOpen: boolean;
+  updateStatus: UpdateStatus | null;
+  appVersion: string;
+  launchMode: string;
+  aiCopilotOpen: boolean;
+  deviceSyncMode: 'independent' | 'mirror';
   rulerMode: boolean;
   rulerCoords: { x0: number; z0: number; x1: number; z1: number } | null;
   inspectorTab: 'inspect' | 'ai' | 'layers' | 'specs';
@@ -170,6 +182,10 @@ interface TacStore {
   fetchLive: () => Promise<void>;
   fetchTrends: (mode?: string) => Promise<void>;
   fetchLOS: () => Promise<void>;
+  fetchUpdateStatus: () => Promise<void>;
+  checkForUpdates: () => Promise<void>;
+  applyUpdate: () => Promise<void>;
+  openInBrowser: () => Promise<void>;
 
   // Dispatches (optimistic + backend sync)
   dispatch: (action: string, payload?: Record<string, unknown>) => Promise<void>;
@@ -197,6 +213,10 @@ interface TacStore {
 
   // Local UI helpers
   setMcpModalOpen: (open: boolean) => void;
+  openMcpModal: (tab?: 'mcp' | 'mobile') => void;
+  setUpdateModalOpen: (open: boolean) => void;
+  setAiCopilotOpen: (open: boolean) => void;
+  setDeviceSyncMode: (mode: 'independent' | 'mirror') => void;
   setRulerMode: (on: boolean) => void;
   setRulerCoords: (coords: { x0: number; z0: number; x1: number; z1: number } | null) => void;
   setInspectorTab: (tab: 'inspect' | 'ai' | 'layers' | 'specs') => void;
@@ -249,6 +269,20 @@ function normalizeUIState(raw: Partial<UIState> | null | undefined): UIState {
   };
 }
 
+function detectDefaultSyncMode(): 'independent' | 'mirror' {
+  if (typeof window === 'undefined') return 'mirror';
+  try {
+    const saved = window.localStorage?.getItem('wt_tac_sync_mode');
+    if (saved === 'independent' || saved === 'mirror') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  const host = window.location.hostname;
+  const isRemote = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
+  const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return isRemote || isCoarse ? 'independent' : 'mirror';
+}
+
 export const useTacStore = create<TacStore>((set, get) => ({
   ui: DEFAULT_UI_STATE,
   wsConnected: false,
@@ -269,10 +303,17 @@ export const useTacStore = create<TacStore>((set, get) => ({
   loadingLos: false,
   toasts: [],
   mcpModalOpen: false,
+  mcpModalTab: 'mcp',
+  updateModalOpen: false,
+  updateStatus: null,
+  appVersion: '1.2.0',
+  launchMode: 'web',
+  aiCopilotOpen: false,
+  deviceSyncMode: detectDefaultSyncMode(),
   rulerMode: false,
   rulerCoords: null,
   inspectorTab: 'inspect',
-  drawerOpen: true,
+  drawerOpen: typeof window !== 'undefined' ? window.innerWidth >= 1180 : true,
   hoveredTargetKey: null,
   lastMcpPulseAt: 0,
   poiGuide: null,
@@ -304,6 +345,21 @@ export const useTacStore = create<TacStore>((set, get) => ({
             }
           }
         }),
+      fetch('/api/health')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((h: { version?: string; launchMode?: string } | null) => {
+          if (h) {
+            const isNativeDesktop =
+              typeof window !== 'undefined' &&
+              (Boolean((window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview) ||
+                new URLSearchParams(window.location.search).get('desktop') === 'native');
+            set({
+              ...(h.version ? { appVersion: h.version } : {}),
+              launchMode: isNativeDesktop ? 'native' : h.launchMode || 'web',
+            });
+          }
+        }),
+      get().fetchUpdateStatus(),
       get().fetchReplays(),
       get().fetchPendingAI(),
       get().fetchMaps(),
@@ -371,9 +427,16 @@ export const useTacStore = create<TacStore>((set, get) => ({
               next.mcpLog.length !== prev.mcpLog.length ||
               (next.mcpLog[0]?.ts && next.mcpLog[0]?.ts !== prev.mcpLog[0]?.ts);
             set((state) => {
-              const keepLocalCam = Boolean(state.poiGuide?.active && state.poiGuide.autoZoom);
+              const keepLocalCam =
+                Boolean(state.poiGuide?.active && state.poiGuide.autoZoom) ||
+                (state.deviceSyncMode === 'independent' && !mcpUpdated);
+              const keepLocalView = state.deviceSyncMode === 'independent' && !mcpUpdated;
               return {
-                ui: keepLocalCam ? { ...next, camera: state.ui.camera } : next,
+                ui: {
+                  ...next,
+                  camera: keepLocalCam ? state.ui.camera : next.camera,
+                  activeView: keepLocalView ? state.ui.activeView : next.activeView,
+                },
                 lastMcpPulseAt: mcpUpdated ? Date.now() : state.lastMcpPulseAt,
               };
             });
@@ -429,6 +492,21 @@ export const useTacStore = create<TacStore>((set, get) => ({
             void get().fetchPendingAI();
             if (p.replayId && get().activeMatch?.meta.id === p.replayId) {
               void get().loadReplay(p.replayId);
+            }
+          } else if (msg.type === 'update_status') {
+            if (msg.payload && typeof msg.payload === 'object') {
+              const prevAvail = Boolean(get().updateStatus?.updateAvailable);
+              const nextSt = msg.payload as UpdateStatus;
+              set({ updateStatus: nextSt });
+              if (nextSt.updateAvailable && !prevAvail && nextSt.latestVersion) {
+                get().addToast({
+                  title: `WT-TAC v${nextSt.latestVersion} Available`,
+                  message: nextSt.canAutoInstall
+                    ? 'Click the green Update pill in the top bar to install & restart.'
+                    : 'Click the green Update pill to open the release download.',
+                  level: 'success',
+                });
+              }
             }
           } else if (msg.type === 'live_update') {
             if (msg.payload && typeof msg.payload === 'object') {
@@ -696,7 +774,9 @@ export const useTacStore = create<TacStore>((set, get) => ({
 
   setView: (view: ActiveViewType) => {
     set((s) => ({ ui: { ...s.ui, activeView: view } }));
-    void get().dispatch('setView', { activeView: view, view });
+    if (get().deviceSyncMode === 'mirror') {
+      void get().dispatch('setView', { activeView: view, view });
+    }
   },
 
   setTheme: (theme: ThemeType) => {
@@ -760,6 +840,7 @@ export const useTacStore = create<TacStore>((set, get) => ({
         camera: { cx, cz, zoom, followPlayerId },
       },
     }));
+    if (get().deviceSyncMode !== 'mirror') return;
     if (cameraSyncTimer !== null) window.clearTimeout(cameraSyncTimer);
     cameraSyncTimer = window.setTimeout(() => {
       void get().dispatch('setCamera', { cx, cz, zoom, followPlayerId });
@@ -1081,7 +1162,9 @@ export const useTacStore = create<TacStore>((set, get) => ({
     }
   },
 
-  setMcpModalOpen: (open: boolean) => set({ mcpModalOpen: open }),
+  setMcpModalOpen: (open: boolean) =>
+    set((s) => ({ mcpModalOpen: open, mcpModalTab: open ? 'mcp' : s.mcpModalTab })),
+  openMcpModal: (tab = 'mcp') => set({ mcpModalOpen: true, mcpModalTab: tab }),
   setRulerMode: (on: boolean) => set({ rulerMode: on }),
   setRulerCoords: (coords) => set({ rulerCoords: coords }),
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
@@ -1094,9 +1177,10 @@ export const useTacStore = create<TacStore>((set, get) => ({
     const bundle =
       mapBundles[`${ui.mapId}:${ui.mirror ? 'mirror' : 'std'}`] ??
       mapBundles[`${ui.mapId}:std`];
-    const site = bundle?.sams?.find((s) => s.key === siteKey);
-    const ordered = site ? buildPoiSubTargets(site) : [];
-    const firstSubId = initialSubId ?? ordered[0]?.id ?? `${siteKey}:pad:0`;
+    const target = resolveGuidedTarget(bundle, siteKey);
+    const ordered = target ? buildPoiSubTargetsForTarget(target) : [];
+    const resolvedKey = target ? target.key : siteKey;
+    const firstSubId = initialSubId ?? ordered[0]?.id ?? `${resolvedKey}:pad:0`;
     const rec = recommendOrdnanceForCraft(live.playerCraft, aircraftCatalog);
     const weaponId = lastPoiWeaponId || rec.defaultId;
 
@@ -1106,11 +1190,16 @@ export const useTacStore = create<TacStore>((set, get) => ({
     if (ui.activeView !== 'tactical') {
       get().setView('tactical');
     }
-    get().selectTarget(siteKey);
+    if (target?.kind === 'airfield') {
+      get().selectAirfield(resolvedKey.replace(/^af:/, ''));
+      get().selectTarget(resolvedKey);
+    } else {
+      get().selectTarget(resolvedKey);
+    }
     set({
       poiGuide: {
         active: true,
-        siteKey,
+        siteKey: resolvedKey,
         activeSubId: firstSubId,
         completedSubIds: [],
         weaponId,
@@ -1179,6 +1268,84 @@ export const useTacStore = create<TacStore>((set, get) => ({
   },
 
   setSamBoardOpen: (open: boolean) => set({ samBoardOpen: open }),
+
+  setAiCopilotOpen: (open: boolean) => set({ aiCopilotOpen: open }),
+  setUpdateModalOpen: (open: boolean) => set({ updateModalOpen: open }),
+
+  fetchUpdateStatus: async () => {
+    try {
+      const res = await fetch('/api/update/status');
+      if (res.ok) {
+        const data = (await res.json()) as UpdateStatus;
+        set({ updateStatus: data });
+      }
+    } catch {
+      // Ignore
+    }
+  },
+
+  checkForUpdates: async () => {
+    set((s) =>
+      s.updateStatus ? { updateStatus: { ...s.updateStatus, state: 'checking', error: '' } } : s,
+    );
+    try {
+      const res = await fetch('/api/update/check', { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json()) as UpdateStatus;
+        set({ updateStatus: data });
+      }
+    } catch (err) {
+      get().addToast({
+        title: 'Update check failed',
+        message: err instanceof Error ? err.message : 'Network error',
+        level: 'error',
+      });
+    }
+  },
+
+  applyUpdate: async () => {
+    try {
+      const res = await fetch('/api/update/apply', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        get().addToast({
+          title: 'Cannot auto-update',
+          message: (data as { error?: string })?.error || `HTTP ${res.status}`,
+          level: 'error',
+        });
+        return;
+      }
+      set({ updateStatus: data as UpdateStatus });
+    } catch (err) {
+      get().addToast({
+        title: 'Update failed',
+        message: err instanceof Error ? err.message : 'Network error',
+        level: 'error',
+      });
+    }
+  },
+
+  openInBrowser: async () => {
+    try {
+      await fetch('/api/system/open-browser', { method: 'POST' });
+      get().addToast({
+        title: 'Opened in Browser',
+        message: 'WT-TAC web page opened in your default browser.',
+        level: 'info',
+      });
+    } catch {
+      // Ignore
+    }
+  },
+
+  setDeviceSyncMode: (mode: 'independent' | 'mirror') => {
+    try {
+      window.localStorage?.setItem('wt_tac_sync_mode', mode);
+    } catch {
+      // Ignore storage errors
+    }
+    set({ deviceSyncMode: mode });
+  },
 
   addToast: (toast) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,6 +22,7 @@ import (
 	"github.com/wttac/wt-tac/internal/model"
 	"github.com/wttac/wt-tac/internal/strategy"
 	"github.com/wttac/wt-tac/internal/uistate"
+	"github.com/wttac/wt-tac/internal/updater"
 )
 
 // AppContext holds all shared services used by both HTTP API handlers and MCP tools.
@@ -29,10 +31,15 @@ type AppContext struct {
 	ExtraReplayDirs []string
 	AssetsDir       string
 	DefaultPort     int
+	BindHost        string
+	AuthToken       string // Optional bearer token protecting /mcp, /sse, /messages
+	DesktopMode     string // "native" | "web" | "headless"
 	BridgeURL       string // When non-empty, UI mutations/queries proxy to an already-running wt-tac server
 	Strategy        *strategy.Engine
 	Store           *uistate.Store
 	Live            *live8111.Poller
+	Updater         *updater.Manager
+	OpenBrowserFn   func()
 
 	mu          sync.RWMutex
 	replayCache []model.ReplayMeta
@@ -448,10 +455,63 @@ type toolDef struct {
 
 type Server struct {
 	ctx *AppContext
+
+	sseMu       sync.Mutex
+	sseSessions map[string]chan []byte
+	sseSeq      uint64
 }
 
 func NewServer(ctx *AppContext) *Server {
-	return &Server{ctx: ctx}
+	return &Server{
+		ctx:         ctx,
+		sseSessions: map[string]chan []byte{},
+	}
+}
+
+// CallTool exposes MCP tool execution directly to the in-app AI Co-Pilot.
+func (s *Server) CallTool(name string, args map[string]any) (any, bool) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	return s.dispatchTool(name, args)
+}
+
+// ToolDefinitionsForLLM returns MCP tool definitions formatted as generic descriptors for LLM tool calling.
+func (s *Server) ToolDefinitionsForLLM() []map[string]any {
+	defs := s.toolDefinitions()
+	out := make([]map[string]any, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, map[string]any{
+			"name":        d.Name,
+			"description": d.Description,
+			"inputSchema": d.InputSchema,
+		})
+	}
+	return out
+}
+
+func (s *Server) checkAuth(r *http.Request) bool {
+	tok := strings.TrimSpace(s.ctx.AuthToken)
+	if tok == "" {
+		return true
+	}
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+		if strings.TrimSpace(auth[7:]) == tok {
+			return true
+		}
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("token")); q == tok {
+		return true
+	}
+	return false
+}
+
+func setMCPCORSHeaders(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version")
+	w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 }
 
 // ServeSTDIO runs JSON-RPC 2.0 MCP over os.Stdin/os.Stdout with zero non-protocol writes to stdout.
@@ -485,14 +545,20 @@ func (s *Server) ServeSTDIO() error {
 	return scanner.Err()
 }
 
-// HandleHTTP exposes Streamable HTTP MCP endpoint (/mcp).
+// HandleHTTP exposes Streamable HTTP MCP endpoint (/mcp) supporting single JSON-RPC, batches, and SSE GET streams.
 func (s *Server) HandleHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version")
-	w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+	setMCPCORSHeaders(w)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !s.checkAuth(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(rpcResponse{
+			JSONRPC: "2.0",
+			Error:   &rpcError{Code: -32001, Message: "unauthorized: valid Bearer token required"},
+		})
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -501,15 +567,39 @@ func (s *Server) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
+			flusher, ok := w.(http.Flusher)
+			if !ok {
+				http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Connection", "keep-alive")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, ": connected\n\n")
+			flusher.Flush()
+
+			ticker := time.NewTicker(25 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-ticker.C:
+					_, _ = io.WriteString(w, ": keepalive\n\n")
+					flusher.Flush()
+				}
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"name":     "wt-tac-mcp",
-			"version":  "1.0.0",
-			"protocol": "mcp-streamable-http",
-			"tools":    len(s.toolDefinitions()),
+			"name":       "wt-tac-mcp",
+			"version":    "1.0.0",
+			"protocol":   "mcp-streamable-http",
+			"transports": []string{"streamable-http", "sse"},
+			"ssePath":    "/sse",
+			"tools":      len(s.toolDefinitions()),
 		})
 		return
 	}
@@ -524,19 +614,45 @@ func (s *Server) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req rpcRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: err.Error()}})
-		return
-	}
-
 	sessID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if sessID == "" {
 		sessID = "wt-tac-session"
 	}
 	w.Header().Set("Mcp-Session-Id", sessID)
+
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var batch []rpcRequest
+		if err := json.Unmarshal(trimmed, &batch); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: err.Error()}})
+			return
+		}
+		resps := make([]*rpcResponse, 0, len(batch))
+		for i := range batch {
+			if resp := s.handleRequest(&batch[i]); resp != nil {
+				resps = append(resps, resp)
+			}
+		}
+		if len(resps) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(resps)
+		return
+	}
+
+	var req rpcRequest
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: err.Error()}})
+		return
+	}
 
 	resp := s.handleRequest(&req)
 	if resp == nil {
@@ -547,6 +663,126 @@ func (s *Server) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(resp)
+}
+
+// HandleSSE implements the legacy MCP 2024-11-05 HTTP+SSE transport (/sse) for older and iPad MCP clients.
+func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
+	setMCPCORSHeaders(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !s.checkAuth(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	s.sseMu.Lock()
+	if s.sseSessions == nil {
+		s.sseSessions = map[string]chan []byte{}
+	}
+	s.sseSeq++
+	sessID := fmt.Sprintf("sse-%d-%d", time.Now().UnixNano(), s.sseSeq)
+	ch := make(chan []byte, 64)
+	s.sseSessions[sessID] = ch
+	s.sseMu.Unlock()
+
+	defer func() {
+		s.sseMu.Lock()
+		delete(s.sseSessions, sessID)
+		s.sseMu.Unlock()
+	}()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	endpointURL := "/messages?sessionId=" + sessID
+	if qTok := strings.TrimSpace(r.URL.Query().Get("token")); qTok != "" {
+		endpointURL += "&token=" + qTok
+	}
+	_, _ = fmt.Fprintf(w, "event: endpoint\ndata: %s\n\n", endpointURL)
+	flusher.Flush()
+
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-ch:
+			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", string(msg))
+			flusher.Flush()
+		case <-ticker.C:
+			_, _ = io.WriteString(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+// HandleSSEMessage receives JSON-RPC POST messages paired with an active /sse session (/messages?sessionId=...).
+func (s *Server) HandleSSEMessage(w http.ResponseWriter, r *http.Request) {
+	setMCPCORSHeaders(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !s.checkAuth(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	sessID := strings.TrimSpace(r.URL.Query().Get("sessionId"))
+	s.sseMu.Lock()
+	ch, ok := s.sseSessions[sessID]
+	s.sseMu.Unlock()
+	if !ok {
+		http.Error(w, "unknown or closed SSE sessionId", http.StatusNotFound)
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	var req rpcRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	resp := s.handleRequest(&req)
+	if resp != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(resp); err == nil {
+			payload := bytes.TrimSpace(buf.Bytes())
+			select {
+			case ch <- payload:
+			default:
+			}
+		}
+	}
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = io.WriteString(w, "Accepted")
 }
 
 func (s *Server) handleRequest(req *rpcRequest) *rpcResponse {
@@ -778,6 +1014,8 @@ func (s *Server) dispatchTool(name string, args map[string]any) (any, bool) {
 		res, err = s.toolUITimelineAnnotations(args)
 	case "live_get_telemetry":
 		res, err = s.toolLiveGetTelemetry(args)
+	case "live_logs":
+		res, err = s.toolLiveLogs(args)
 	default:
 		return map[string]any{"error": "unknown tool: " + name}, true
 	}
@@ -1506,10 +1744,196 @@ func (s *Server) toolLiveGetTelemetry(args map[string]any) (any, error) {
 			"zoom": 2.4,
 		})
 	}
+	if boolArg(args, "compact", false) {
+		enemyAir := make([]model.LiveObj, 0)
+		for _, o := range snap.Objects {
+			if o.Side != "enemy" {
+				continue
+			}
+			if o.Category == "air" || o.Category == "fighter" || o.Category == "bomber" || o.Category == "heli" || o.Category == "aircraft" || o.Type == "aircraft" {
+				enemyAir = append(enemyAir, o)
+			}
+		}
+		recentFeed := snap.HudFeed
+		if len(recentFeed) > 20 {
+			recentFeed = recentFeed[len(recentFeed)-20:]
+		}
+		return map[string]any{
+			"connected":        snap.Connected,
+			"inMatch":          snap.InMatch,
+			"hudClockSec":      snap.HudClockSec,
+			"detectedMapId":    snap.DetectedID,
+			"detectedMapName":  snap.DetectedMapName,
+			"detectedMirror":   snap.DetectedMirror,
+			"detectedMyTeam":   snap.DetectedMyTeam,
+			"playerCraft":      snap.PlayerCraft,
+			"playerXKm":        snap.PlayerXKm,
+			"playerZKm":        snap.PlayerZKm,
+			"altM":             snap.AltM,
+			"iasKmh":           snap.IASKmh,
+			"tasKmh":           snap.TASKmh,
+			"mach":             snap.Mach,
+			"headingDeg":       snap.HeadingDeg,
+			"climbMs":          snap.ClimbMs,
+			"fuelKg":           snap.FuelKg,
+			"spi":              snap.SPI,
+			"samSystemSummary": snap.SamSystemSummary,
+			"samStatuses":      snap.SamStatuses,
+			"aewStatuses":      snap.AewStatuses,
+			"aewKillsTotal":    snap.AewKillsTotal,
+			"hotSams":          snap.HotSams,
+			"recentHudFeed":    recentFeed,
+			"liveDeaths":       snap.LiveDeaths,
+			"nearestBandit":    snap.NearestBandit,
+			"enemyCounts":      snap.EnemyCounts,
+			"enemyAircraft":    enemyAir,
+			"updatedAt":        snap.UpdatedAt,
+			"logSessionId":     snap.LogSessionID,
+			"resumedSession":   snap.ResumedSession,
+		}, nil
+	}
 	return snap, nil
 }
 
-// --- Schema Definitions for All 23 MCP Tools ---
+func (s *Server) toolLiveLogs(args map[string]any) (any, error) {
+	action := strings.ToLower(strings.TrimSpace(strArg(args, "action", "status")))
+	if action == "" {
+		action = "status"
+	}
+
+	if s.ctx.BridgeURL != "" {
+		base := strings.TrimRight(s.ctx.BridgeURL, "/")
+		client := &http.Client{Timeout: 5 * time.Second}
+		doJSON := func(method, path string, body any) (any, error) {
+			var rdr io.Reader
+			if body != nil {
+				b, err := json.Marshal(body)
+				if err != nil {
+					return nil, err
+				}
+				rdr = bytes.NewReader(b)
+			}
+			req, err := http.NewRequest(method, base+path, rdr)
+			if err != nil {
+				return nil, err
+			}
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode >= 400 {
+				msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				return nil, fmt.Errorf("bridge %s %s failed (%d): %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+			}
+			var out any
+			if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+				return nil, err
+			}
+			return out, nil
+		}
+
+		switch action {
+		case "status":
+			return doJSON(http.MethodGet, "/api/live/logs", nil)
+		case "configure":
+			payload := map[string]any{}
+			if _, ok := args["enabled"]; ok {
+				payload["enabled"] = boolArg(args, "enabled", true)
+			}
+			if _, ok := args["maxMB"]; ok {
+				payload["maxMB"] = intArg(args, "maxMB", live8111.DefaultLogMaxMB)
+			}
+			return doJSON(http.MethodPost, "/api/live/logs/config", payload)
+		case "read":
+			sessID := strArg(args, "sessionId", "active")
+			if sessID == "" {
+				sessID = "active"
+			}
+			q := url.Values{}
+			if _, ok := args["limit"]; ok {
+				q.Set("limit", fmt.Sprintf("%d", intArg(args, "limit", 100)))
+			}
+			if boolArg(args, "onlyHud", false) {
+				q.Set("onlyHud", "true")
+			}
+			if _, ok := args["tail"]; ok {
+				q.Set("tail", fmt.Sprintf("%v", boolArg(args, "tail", true)))
+			}
+			p := "/api/live/logs/sessions/" + url.PathEscape(sessID)
+			if qs := q.Encode(); qs != "" {
+				p += "?" + qs
+			}
+			return doJSON(http.MethodGet, p, nil)
+		case "delete":
+			sessID := strArg(args, "sessionId", "")
+			if sessID == "" {
+				return nil, fmt.Errorf("sessionId is required for delete")
+			}
+			return doJSON(http.MethodDelete, "/api/live/logs/sessions/"+url.PathEscape(sessID), nil)
+		case "clear":
+			return doJSON(http.MethodPost, "/api/live/logs/clear", map[string]any{})
+		default:
+			return nil, fmt.Errorf("unknown action %q (expected status|configure|read|delete|clear)", action)
+		}
+	}
+
+	if s.ctx.Live == nil || s.ctx.Live.LogStore() == nil {
+		return nil, fmt.Errorf("live 8111 log store unavailable")
+	}
+	ls := s.ctx.Live.LogStore()
+	switch action {
+	case "status":
+		return ls.Status(), nil
+	case "configure":
+		var en *bool
+		var maxMB *int
+		if _, ok := args["enabled"]; ok {
+			v := boolArg(args, "enabled", true)
+			en = &v
+		}
+		if _, ok := args["maxMB"]; ok {
+			v := intArg(args, "maxMB", live8111.DefaultLogMaxMB)
+			maxMB = &v
+		}
+		return ls.UpdateConfig(en, maxMB, nil)
+	case "read":
+		sessID := strArg(args, "sessionId", "active")
+		limit := intArg(args, "limit", 100)
+		onlyHud := boolArg(args, "onlyHud", false)
+		tail := boolArg(args, "tail", true)
+		meta, records, err := ls.ReadSessionRecords(sessID, limit, onlyHud, tail)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"meta":    meta,
+			"count":   len(records),
+			"records": records,
+		}, nil
+	case "delete":
+		sessID := strArg(args, "sessionId", "")
+		if sessID == "" {
+			return nil, fmt.Errorf("sessionId is required for delete")
+		}
+		if err := ls.DeleteSession(sessID); err != nil {
+			return nil, err
+		}
+		return ls.Status(), nil
+	case "clear":
+		if err := ls.ClearAll(); err != nil {
+			return nil, err
+		}
+		return ls.Status(), nil
+	default:
+		return nil, fmt.Errorf("unknown action %q (expected status|configure|read|delete|clear)", action)
+	}
+}
+
+// --- Schema Definitions for All 26 MCP Tools ---
 
 func (s *Server) toolDefinitions() []toolDef {
 	return []toolDef{
@@ -1822,9 +2246,23 @@ func (s *Server) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "live_get_telemetry",
-			Description: "Read live War Thunder telemetry from http://127.0.0.1:8111 (connected, inMatch, aircraft pos/alt/IAS/TAS/Mach/heading, spotted map objects). Can center map camera on live aircraft.",
+			Description: "Read live War Thunder telemetry from http://127.0.0.1:8111 (connected, inMatch, hudClockSec, map/mirror/team, ownship pos/alt/IAS/TAS/Mach/heading/fuel, live SPI/POI with distance to target, enemy SAM system attrition & per-site liveness, enemy AEW statuses, hot SAM events, nearest bandit, enemy counts, and spotted objects). Set compact=true for fast mobile/LLM answers without static ground object spam.",
 			InputSchema: objSchema(map[string]any{
+				"compact":  boolProp("Return compact live sitrep (SAM/AEW/SPI/bandit/enemy aircraft only, omitting static ground objects)"),
 				"focusMap": boolProp("Switch map/camera to live player position if in a match"),
+			}),
+		},
+		{
+			Name:        "live_logs",
+			Description: "Inspect, configure (editable rolling maxMB cap, default 750 MB, oldest deleted first), read raw NDJSON records, delete, or clear saved Port 8111 live telemetry logs used for mid-match restart recovery.",
+			InputSchema: objSchema(map[string]any{
+				"action":    strProp("'status' | 'configure' | 'read' | 'delete' | 'clear' (default 'status')"),
+				"maxMB":     intProp("Rolling storage limit in MB (10 - 51200) for action='configure'"),
+				"enabled":   boolProp("Enable or pause raw 8111 recording for action='configure'"),
+				"sessionId": strProp("Session ID, 'active', or 'latest' for action='read' / 'delete'"),
+				"onlyHud":   boolProp("When reading, return only records containing /hudmsg events"),
+				"limit":     intProp("Maximum records to return for action='read' (default 100)"),
+				"tail":      boolProp("Read from end (newest first window) for action='read' (default true)"),
 			}),
 		},
 	}

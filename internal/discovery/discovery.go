@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -266,59 +265,45 @@ func parseSteamLibraryFolders(vdfPath string) []string {
 	return out
 }
 
+var (
+	winSteamPathsOnce  sync.Once
+	winSteamPathsCache []string
+	winWTPathsOnce     sync.Once
+	winWTPathsCache    []string
+)
+
 func queryWindowsSteamPaths() []string {
-	queries := [][2]string{
-		{`HKCU\Software\Valve\Steam`, "SteamPath"},
-		{`HKLM\SOFTWARE\WOW6432Node\Valve\Steam`, "InstallPath"},
-		{`HKLM\SOFTWARE\Valve\Steam`, "InstallPath"},
-	}
-	var out []string
-	for _, q := range queries {
-		if val := readRegValue(q[0], q[1]); val != "" {
-			out = append(out, filepath.FromSlash(val))
+	winSteamPathsOnce.Do(func() {
+		queries := [][2]string{
+			{`HKCU\Software\Valve\Steam`, "SteamPath"},
+			{`HKLM\SOFTWARE\WOW6432Node\Valve\Steam`, "InstallPath"},
+			{`HKLM\SOFTWARE\Valve\Steam`, "InstallPath"},
 		}
-	}
-	return out
+		for _, q := range queries {
+			if val := readRegValue(q[0], q[1]); val != "" {
+				winSteamPathsCache = append(winSteamPathsCache, filepath.FromSlash(val))
+			}
+		}
+	})
+	return append([]string(nil), winSteamPathsCache...)
 }
 
 func queryWindowsWTPaths() []string {
-	queries := [][2]string{
-		{`HKCU\Software\Gaijin\WarThunder`, "InstallPath"},
-		{`HKCU\Software\Gaijin\WarThunder`, "Dir"},
-		{`HKLM\SOFTWARE\WOW6432Node\Gaijin\WarThunder`, "InstallPath"},
-		{`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WarThunder`, "InstallLocation"},
-		{`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\War Thunder`, "InstallLocation"},
-	}
-	var out []string
-	for _, q := range queries {
-		if val := readRegValue(q[0], q[1]); val != "" {
-			out = append(out, filepath.FromSlash(val))
+	winWTPathsOnce.Do(func() {
+		queries := [][2]string{
+			{`HKCU\Software\Gaijin\WarThunder`, "InstallPath"},
+			{`HKCU\Software\Gaijin\WarThunder`, "Dir"},
+			{`HKLM\SOFTWARE\WOW6432Node\Gaijin\WarThunder`, "InstallPath"},
+			{`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WarThunder`, "InstallLocation"},
+			{`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\War Thunder`, "InstallLocation"},
 		}
-	}
-	return out
-}
-
-func readRegValue(key, valueName string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "reg", "query", key, "/v", valueName)
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.Contains(strings.ToLower(line), strings.ToLower(valueName)) {
-			continue
-		}
-		for _, regType := range []string{"REG_SZ", "REG_EXPAND_SZ"} {
-			if idx := strings.Index(line, regType); idx >= 0 {
-				val := strings.TrimSpace(line[idx+len(regType):])
-				return strings.Trim(val, `"`)
+		for _, q := range queries {
+			if val := readRegValue(q[0], q[1]); val != "" {
+				winWTPathsCache = append(winWTPathsCache, filepath.FromSlash(val))
 			}
 		}
-	}
-	return ""
+	})
+	return append([]string(nil), winWTPathsCache...)
 }
 
 func dedupStrings(in []string) []string {

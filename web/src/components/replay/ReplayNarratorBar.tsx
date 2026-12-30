@@ -18,6 +18,7 @@ import {
   type TTSProvider,
 } from '../../utils/ttsEngine';
 import { formatClock } from '../../utils/tactical';
+import { InfoTip } from '../ui/InfoTip';
 
 interface ReplayNarratorBarProps {
   cues: NarratorCue[];
@@ -258,7 +259,13 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
           style={{ backgroundColor: 'rgba(6, 14, 26, 0.97)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
           <div className="flex items-center justify-between font-bold text-xs text-cyan-300">
-            <span>Narrator TTS Plug-In Engine</span>
+            <span className="flex items-center gap-1.5">
+              <span>TTS Engine</span>
+              <InfoTip
+                title="Pluggable TTS"
+                content="Browser uses built-in system voices (zero setup). OpenAI mode also works with local Kokoro-FastAPI, Piper, or AllTalk endpoints (API key optional locally)."
+              />
+            </span>
             <button onClick={() => setSettingsOpen(false)} className="cursor-pointer text-slate-400 hover:text-white">
               <X className="w-3.5 h-3.5" />
             </button>
@@ -288,7 +295,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
 
           {cfg.provider === 'browser' ? (
             <div className="space-y-1.5">
-              <label className="block text-[10px] text-slate-400">System Voice (Zero-Config Built-In)</label>
+              <label className="block text-[10px] text-slate-400">Voice</label>
               <select
                 value={cfg.browserVoiceURI}
                 onChange={(e) => updateCfg({ browserVoiceURI: e.target.value })}
@@ -307,10 +314,10 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
               <div>
                 <label className="text-slate-400 block">
                   {cfg.provider === 'openai'
-                    ? 'Endpoint (OpenAI / Kokoro-FastAPI / Piper / AllTalk)'
+                    ? 'Endpoint'
                     : cfg.provider === 'elevenlabs'
-                      ? 'Endpoint (blank = api.elevenlabs.io)'
-                      : 'Custom POST Webhook URL (returns audio)'}
+                      ? 'Endpoint'
+                      : 'Webhook URL'}
                 </label>
                 <input
                   type="text"
@@ -349,7 +356,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
                 </div>
               </div>
               <div>
-                <label className="text-slate-400 block">API Key (optional for local Kokoro/Piper)</label>
+                <label className="text-slate-400 block">API Key</label>
                 <input
                   type="password"
                   value={cfg.apiKey}

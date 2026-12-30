@@ -1,7 +1,9 @@
 import React from 'react';
-import { Sparkles, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
 import type { CustomWidget } from '../types';
+import { InfoTip } from './ui/InfoTip';
+import { TacIntelIcon } from './ui/TacIcons';
 
 interface KpiItem {
   label: string;
@@ -271,17 +273,25 @@ export const AgentWidgetDock: React.FC<{ placementFilter?: string }> = ({ placem
   if (widgets.length === 0) {
     return (
       <div
-        className="p-3 rounded-lg border text-[11px] text-center"
+        className="px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-[11px]"
         style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
       >
-        <div className="flex items-center justify-center gap-1.5 font-semibold mb-1" style={{ color: 'var(--text)' }}>
-          <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          <span>Agent Widget Dock</span>
+        <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text)' }}>
+          <TacIntelIcon className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+          <span>Agent Widgets</span>
         </div>
-        <span>
-          AI agents can push live KPIs, charts, clickable tables, and coaching briefings here via{' '}
-          <code className="font-mono-tac">ui_upsert_widget</code>.
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span>None</span>
+          <InfoTip
+            title="Agent Widget Dock"
+            content={
+              <>
+                External AI agents push live KPIs, charts, clickable tables &amp; coaching briefs here via{' '}
+                <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>ui_upsert_widget</code>.
+              </>
+            }
+          />
+        </div>
       </div>
     );
   }
@@ -306,7 +316,7 @@ export const AgentWidgetDock: React.FC<{ placementFilter?: string }> = ({ placem
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <TacIntelIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
               <span className="truncate">{w.title}</span>
             </div>
             <span

@@ -5,10 +5,11 @@ import {
   Play,
   RefreshCw,
   Search,
-  Sparkles,
 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
 import type { GameModeType, ReplayMeta } from '../types';
+import { InfoTip } from './ui/InfoTip';
+import { TacIntelIcon } from './ui/TacIcons';
 
 type ModeFilter = 'all' | GameModeType;
 
@@ -63,11 +64,22 @@ export const MatchLibrary: React.FC = () => {
     <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
       {/* Header & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-extrabold tracking-wide">Replay Match Library</h1>
-          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            {replays.length} indexed <code className="font-mono-tac">.wrpl</code> replays · Auto-watched in real time
-          </p>
+        <div className="flex items-center gap-2">
+          <h1 className="text-lg font-extrabold tracking-wide">Match Library</h1>
+          <span
+            className="px-2 py-0.5 rounded-full text-[11px] font-mono-tac font-bold border"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--accent)' }}
+          >
+            {replays.length}
+          </span>
+          <InfoTip
+            title="Replay Auto-Watcher"
+            content={
+              <>
+                Automatically watches your War Thunder <code className="font-mono-tac">.wrpl</code> folder in real time. Click <b>Decode</b> on any match to extract 32-player tracks, ballistics &amp; coaching.
+              </>
+            }
+          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -91,7 +103,7 @@ export const MatchLibrary: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:brightness-110 disabled:opacity-50"
             style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <TacIntelIcon className="w-3.5 h-3.5" />
             <span>Analyze Latest</span>
           </button>
         </div>
@@ -100,26 +112,36 @@ export const MatchLibrary: React.FC = () => {
       {/* Pending AI Replay Queue Banner */}
       {pendingAI.length > 0 && (
         <div
-          className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs"
-          style={{ backgroundColor: 'rgba(250, 204, 21, 0.08)', borderColor: '#facc15' }}
+          className="px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', borderColor: 'var(--warn)' }}
         >
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
-            <span>
-              <strong className="text-amber-200">{pendingAI.length} replay(s)</strong> queued for external AI debrief via MCP (newest:{' '}
-              <span className="font-mono-tac">{pendingAI[0].mapLabel || pendingAI[0].fileName}</span>)
+          <div className="flex items-center gap-2 min-w-0">
+            <TacIntelIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--tone-amber)' }} />
+            <span className="truncate">
+              <strong style={{ color: 'var(--tone-amber)' }}>{pendingAI.length} queued for AI</strong>
+              <span className="font-mono-tac text-[11px] ml-2" style={{ color: 'var(--muted)' }}>
+                {pendingAI[0].mapLabel || pendingAI[0].fileName}
+              </span>
             </span>
+            <InfoTip
+              title="External AI Queue"
+              content={
+                <>
+                  External AIs poll queued replays via MCP (<code className="font-mono-tac">replay_poll_pending</code>) and publish debriefs &amp; map layers.
+                </>
+              }
+            />
           </div>
           <button
             onClick={() => {
               const p = `Analyze my queued War Thunder replay(s) via wt-tac MCP: call replay_poll_pending(), read newestPacket, and publish a full tactical debrief + annotations + replay map layers using replay_publish_analysis.`;
               void navigator.clipboard?.writeText(p);
-              addToast({ title: 'Copied Pending AI Prompt', message: 'Paste into Antigravity / Claude / Codex', level: 'success' });
+              addToast({ title: 'Copied AI Prompt', message: 'Paste into Antigravity / Claude / Codex', level: 'success' });
             }}
-            className="px-3 py-1 rounded-md text-xs font-bold cursor-pointer"
+            className="px-3 py-1 rounded-md text-xs font-bold cursor-pointer shrink-0"
             style={{ backgroundColor: '#facc15', color: '#040810' }}
           >
-            Copy Pending AI Prompt
+            Copy Prompt
           </button>
         </div>
       )}
@@ -133,7 +155,7 @@ export const MatchLibrary: React.FC = () => {
           <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
           <input
             type="text"
-            placeholder="Search map, aircraft, player, filename..."
+            placeholder="Search map, jet, player…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full bg-transparent text-xs outline-none"
@@ -147,7 +169,7 @@ export const MatchLibrary: React.FC = () => {
           {(
             [
               { id: 'all', label: 'All' },
-              { id: 'nuclear_escalation', label: 'Nuclear Escalation' },
+              { id: 'nuclear_escalation', label: 'Nuclear Esc' },
               { id: 'air_rb', label: 'Air RB' },
             ] as { id: ModeFilter; label: string }[]
           ).map((f) => (
@@ -172,7 +194,7 @@ export const MatchLibrary: React.FC = () => {
           className="p-8 rounded-xl border text-center text-xs"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
         >
-          No replays matched your filter. Click <strong>Scan Folders</strong> to index your War Thunder Replays directory.
+          No matching replays.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -193,25 +215,34 @@ export const MatchLibrary: React.FC = () => {
                         <span
                           className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold uppercase border"
                           style={{
-                            backgroundColor: isNE ? 'rgba(250, 204, 21, 0.14)' : 'var(--accent-soft)',
-                            borderColor: isNE ? '#facc15' : 'var(--accent)',
-                            color: isNE ? '#fef08a' : 'var(--accent)',
+                            backgroundColor: isNE ? 'rgba(245, 158, 11, 0.14)' : 'var(--accent-soft)',
+                            borderColor: isNE ? 'var(--warn)' : 'var(--accent)',
+                            color: isNE ? 'var(--tone-amber)' : 'var(--accent)',
                           }}
                         >
                           {isNE ? 'Nuke Esc' : r.gameType === 'air_rb' ? 'Air RB' : r.gameType}
                         </span>
                         {r.isMirror && (
-                          <span className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] bg-purple-500/15 text-purple-300 border border-purple-500/40">
+                          <span
+                            className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] border font-semibold"
+                            style={{ backgroundColor: 'rgba(168,85,247,0.14)', borderColor: 'rgba(168,85,247,0.45)', color: 'var(--tone-purple)' }}
+                          >
                             MIRROR
                           </span>
                         )}
                         {r.aiStatus === 'analyzed' && (
-                          <span className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                          <span
+                            className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold border"
+                            style={{ backgroundColor: 'rgba(16,185,129,0.14)', borderColor: 'rgba(16,185,129,0.45)', color: 'var(--tone-emerald)' }}
+                          >
                             AI {r.aiGrade || 'DONE'}
                           </span>
                         )}
                         {r.aiStatus === 'pending' && (
-                          <span className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          <span
+                            className="px-1.5 py-0.5 rounded font-mono-tac text-[10px] font-bold border"
+                            style={{ backgroundColor: 'rgba(245,158,11,0.14)', borderColor: 'rgba(245,158,11,0.45)', color: 'var(--tone-amber)' }}
+                          >
                             AI QUEUED
                           </span>
                         )}
@@ -252,25 +283,26 @@ export const MatchLibrary: React.FC = () => {
                       </div>
                       <div>
                         <div className="text-[9px]" style={{ color: 'var(--muted)' }}>SCORE</div>
-                        <div className="font-bold text-cyan-300">{sum.score}</div>
+                        <div className="font-bold" style={{ color: 'var(--tone-cyan)' }}>{sum.score}</div>
                       </div>
                       <div>
                         <div className="text-[9px]" style={{ color: 'var(--muted)' }}>KILLS</div>
-                        <div className="font-bold text-emerald-300">
+                        <div className="font-bold" style={{ color: 'var(--tone-emerald)' }}>
                           {sum.airKills}A/{sum.groundKills}G
                         </div>
                       </div>
                       <div>
                         <div className="text-[9px]" style={{ color: 'var(--muted)' }}>DEATHS</div>
-                        <div className="font-bold text-rose-400">{sum.deaths}</div>
+                        <div className="font-bold" style={{ color: 'var(--tone-rose)' }}>{sum.deaths}</div>
                       </div>
                     </div>
                   ) : (
                     <div
-                      className="p-2 rounded-lg border text-[11px]"
+                      className="px-2.5 py-2 rounded-lg border flex items-center gap-2 text-[11px]"
                       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
                     >
-                      Header indexed · Click Decode to extract 32-player tracks, ordnance &amp; coaching
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--border-strong)' }} />
+                      <span>Not decoded</span>
                     </div>
                   )}
                 </div>
@@ -295,7 +327,7 @@ export const MatchLibrary: React.FC = () => {
                         className="p-1.5 rounded border cursor-pointer hover:brightness-110"
                         style={{ borderColor: 'rgba(250,204,21,0.4)', color: '#facc15' }}
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
+                        <TacIntelIcon className="w-3.5 h-3.5" />
                       </button>
                     )}
 

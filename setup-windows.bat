@@ -46,9 +46,10 @@ echo [*] Checking local War Thunder replay folders...
 "%WT_EXE%" scan
 echo.
 echo ================================================================
-echo   Web UI:  http://127.0.0.1:8787   (opening in browser...)
-echo   MCP URL: http://127.0.0.1:8787/mcp
-echo   Tip:     Run "dist\wt-tac.exe setup-mcp" for Claude/Codex/Antigravity config.
+echo   Web UI:   http://127.0.0.1:8787   (opening in browser...)
+echo   MCP URL:  http://127.0.0.1:8787/mcp
+echo   iPad/LAN: Click "iPad & MCP" in the top bar for your QR code & LAN URLs.
+echo   Tip:      Run "dist\wt-tac.exe setup-mcp" for Claude/Codex/Antigravity config.
 echo   Keep this window open while using WT-TAC (Ctrl+C or close to stop).
 echo ================================================================
 echo.

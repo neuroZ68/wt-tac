@@ -5,8 +5,11 @@
 ### War Thunder AWACS Tactical Map, Ace Combat × Tacview 3D Replay Studio & Full-Power MCP Server
 
 [![Go 1.25+](https://img.shields.io/badge/Go-1.25%2B%20Zero%20CGO-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
-[![Release](https://img.shields.io/github/v/release/neuroZ68/wt-tac?style=flat-square&color=10B981&label=Release)](https://github.com/neuroZ68/wt-tac/releases/latest)
-[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%2B%20Linux%20(Native%20%26%20Proton)-6366F1?style=flat-square)](#one-click-setup)
+[![Release](https://img.shields.io/github/v/release/neuroZ68/wt-tac?style=flat-square&color=10B981&label=Download)](https://github.com/neuroZ68/wt-tac/releases/latest)
+[![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Nuclear%20Escalation%20S300%20Guide-FF0000?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/iwPNuGbS6sw)
+[![Platforms](https://img.shields.io/badge/Desktop-Windows%20WebView2%20%2B%20Linux%20WebKitGTK%20%2B%20iPad%20PWA-6366F1?style=flat-square)](#download--install)
+[![Auto-Update](https://img.shields.io/badge/Updates-SHA--256%20Verified%20In--App-10B981?style=flat-square)](#download--install)
+[![Safety](https://img.shields.io/badge/EAC%20%2F%20BattlEye-100%25%20Read--Only-38BDF8?style=flat-square)](#)
 [![React + Three.js](https://img.shields.io/badge/Frontend-React%20%2B%20Three.js-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![MCP Server](https://img.shields.io/badge/MCP-26%20Tools%20%7C%20HTTP%20%2B%20STDIO-10B981?style=flat-square)](https://modelcontextprotocol.io/)
 [![War Thunder 2.63+](https://img.shields.io/badge/War%20Thunder-2.63%2B%20WRPL%2FECS-F59E0B?style=flat-square)](#)
@@ -21,6 +24,22 @@
 *Ace Combat × Tacview 3D Replay Studio — 16-bit terrain relief, glowing altitude curtains, translucent SAM engagement domes, curved 3D `AIM-120D` / `VT-1` / `9M311` ballistic trajectories, and clickable unit dossiers.*
 
 </div>
+
+---
+
+## Video Walkthrough: Dominate War Thunder Nuclear Escalation (5/5 S300 Sites in 5 Min)
+
+<div align="center">
+
+[![How to Kill Every S300 in War Thunder Nuclear Escalation — WT-TAC Guide](https://img.youtube.com/vi/iwPNuGbS6sw/maxresdefault.jpg)](https://youtu.be/iwPNuGbS6sw)
+
+**[Watch on YouTube: How to Kill Every S300 (S-300) in War Thunder Nuclear Escalation with WT-TAC (5:30)](https://youtu.be/iwPNuGbS6sw)**
+
+</div>
+
+- **Live Guided POI Demo (PC + iPad):** Drop a yellow Target Point, slave your POI, left-click drag while watching WT-TAC walk your POI into the green blast ring, and right-click to assign JSOWs.
+- **3-Step Air Dominance Blueprint:** Wipe all 5 enemy `S300` / `S-300` / `SAMP-T` batteries in your first 2 sorties, knock out enemy `AEW` radars so enemy fighters lose long-range early warning, and clear `Buk` / `Type 03` sites to control high altitude with `AMRAAM`s.
+- **100% Read-Only & ToS-Safe:** Reads War Thunder's official built-in `localhost:8111` browser map API on **Windows, Linux, and iPad** (1-click QR sync).
 
 ---
 
@@ -84,7 +103,34 @@ When War Thunder is running, WT-TAC polls the game's official read-only localhos
 
 ---
 
-## One-Click Setup
+## Download & Install
+
+> **100% Read-Only & EAC / BattlEye Safe:** WT-TAC never injects into War Thunder, never touches game memory, and only reads local `.wrpl` replay files + Gaijin's official `127.0.0.1:8111` localhost telemetry API.
+
+Grab the latest build from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** — launches directly as a **native dark-mode desktop app** (no browser tab required, and **Open in Browser** / `--web` is always one click away):
+
+| Platform | Best Download | How to Install |
+| :--- | :--- | :--- |
+| **Windows 10/11** | **`WT-TAC-Setup-1.2.0-windows-amd64.exe`** | Double-click installer → Done! Auto-updates in-app. |
+| **Windows Portable** | `wt-tac-v1.2.0-windows-amd64.zip` | Extract → double-click `wt-tac.exe` (or `setup-windows.bat`). |
+| **Linux / Steam Deck (Any Distro)** | **`WT-TAC-v1.2.0-x86_64.AppImage`** | Run 1-liner below or mark executable & double-click. |
+| **Debian / Ubuntu / Mint / Pop!_OS** | `wt-tac_1.2.0_amd64.deb` | `sudo apt install ./wt-tac_1.2.0_amd64.deb` |
+| **Fedora / RHEL / Bazzite** | `wt-tac-1.2.0-1.x86_64.rpm` | `sudo dnf install ./wt-tac-1.2.0-1.x86_64.rpm` |
+| **Arch / SteamOS / Manjaro** | `wt-tac-1.2.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./wt-tac-1.2.0-1-x86_64.pkg.tar.zst` |
+| **iPad / Phone (Same Wi-Fi)** | Built-in Web App (PWA) | Click **iPad & MCP** in the app → scan QR code → *Add to Home Screen*. |
+
+### Linux / Steam Deck One-Line Installer
+```bash
+curl -fsSL https://raw.githubusercontent.com/neuroZ68/wt-tac/main/scripts/install-linux.sh | bash
+```
+Downloads the latest AppImage, verifies its `SHA-256` checksum, adds **WT-TAC** to your app menu, and launches immediately (no `sudo` required).
+
+### Built-In Auto-Updates & One-Click iPad LAN Setup
+- **Automatic In-App Updates:** Checks GitHub Releases in the background on startup. When a new version ships, click the pulsing green **`vX.Y.Z`** pill in the top bar → **Update & Restart** (every download is SHA-256 verified against `SHA256SUMS.txt` before replacing anything).
+- **One-Click iPad / LAN Access:** Open **iPad & MCP** in the top bar → click **Enable iPad / LAN Access (1-Click)** (triggers a single standard Windows UAC or Linux PolicyKit prompt to open port `8787` on Private Wi-Fi only — zero PowerShell typing), then scan the QR code with your iPad camera.
+- **Native Desktop OR Web Page:** Double-clicking `wt-tac.exe` (or **WT-TAC** in your Linux app menu) opens the native software window. Prefer a browser tab? Run `wt-tac serve --web` or click **Browser** inside the app.
+
+### One-Click Setup (Legacy ZIP Archives)
 
 No Go or Node.js required on `x86_64` — download the pre-packaged archive from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** *(or click **Code → Download ZIP**)*, extract the folder, and run your OS launcher:
 

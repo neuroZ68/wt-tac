@@ -21,11 +21,15 @@ import { PoiGuideHUD } from './PoiGuideHUD';
 import { SamStatusBoard } from './SamStatusBoard';
 import { renderCustomLayers, type CanvasHitItem } from '../utils/customLayers';
 import {
+  abbreviateSpAA,
   buildPoiSubTargets,
+  buildPoiSubTargetsForTarget,
   computeProgressivePoiCamera,
   formatNudge,
   getOrdnanceProfile,
   playKillSolutionTone,
+  resolveGuidedTarget,
+  type GuidedTarget,
 } from '../utils/ordnanceSplash';
 import {
   classifyLiveObj,
@@ -285,6 +289,16 @@ export const TacticalMapCanvas: React.FC = () => {
     startCz: number;
     moved: boolean;
   }>({ mode: null, startX: 0, startY: 0, startCx: 0, startCz: 0, moved: false });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    anchorWx: number;
+    anchorWz: number;
+  } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressFiredRef = useRef(false);
+  const lastTouchTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
   const cursorProbeTimerRef = useRef<number | null>(null);
   const rulerProbeTimerRef = useRef<number | null>(null);
   const enemyTrailsRef = useRef<{ x: number; z: number; pts: [number, number][]; seenAt: number }[]>([]);
@@ -292,15 +306,15 @@ export const TacticalMapCanvas: React.FC = () => {
   const wasInKillZoneRef = useRef<{ key: string; inZone: boolean }>({ key: '', inZone: false });
   const lastHudKillToastIdRef = useRef<number>(0);
 
-  // Derived Precision POI Guidance context
-  const guidedSamSite = useMemo<SamSite | null>(() => {
-    if (!poiGuide?.active || !bundle?.sams) return null;
-    return bundle.sams.find((s) => s.key === poiGuide.siteKey) ?? null;
-  }, [poiGuide?.active, poiGuide?.siteKey, bundle?.sams]);
+  // Derived Universal Precision POI Guidance context (SAM, AEW, Base/Depot/TBM/ASM, Airfield)
+  const guidedTarget = useMemo<GuidedTarget | null>(() => {
+    if (!poiGuide?.active) return null;
+    return resolveGuidedTarget(bundle, poiGuide.siteKey);
+  }, [poiGuide?.active, poiGuide?.siteKey, bundle]);
 
   const guidedSubTargets = useMemo(
-    () => (guidedSamSite ? buildPoiSubTargets(guidedSamSite) : []),
-    [guidedSamSite],
+    () => (guidedTarget ? buildPoiSubTargetsForTarget(guidedTarget) : []),
+    [guidedTarget],
   );
 
   const activePoiSub = useMemo(() => {
@@ -340,17 +354,35 @@ export const TacticalMapCanvas: React.FC = () => {
     return { total: enemySams.length, hot, alive, dead };
   }, [bundle?.sams, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses]);
 
-  const nextAliveSam = useMemo<SamSite | null>(() => {
-    if (!bundle?.sams || !guidedSamSite) return null;
+  const nextAliveTarget = useMemo<{ key: string; lbl: string } | null>(() => {
+    if (!bundle || !guidedTarget) return null;
     const kSet = new Set(ui.killedIds);
-    return (
-      bundle.sams.find((s) => {
-        if (s.team === ui.myTeam || s.key === guidedSamSite.key) return false;
-        const st = live.inMatch ? live.samStatuses?.[s.key] : undefined;
-        return !kSet.has(s.key) && st?.status !== 'dead';
-      }) ?? null
-    );
-  }, [bundle?.sams, guidedSamSite, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses]);
+    if (guidedTarget.kind === 'sam') {
+      const s = bundle.sams?.find((x) => {
+        if (x.team === ui.myTeam || x.key === guidedTarget.key) return false;
+        const st = live.inMatch ? live.samStatuses?.[x.key] : undefined;
+        return !kSet.has(x.key) && st?.status !== 'dead';
+      });
+      return s ? { key: s.key, lbl: s.lbl } : null;
+    }
+    if (guidedTarget.kind === 'aew') {
+      const a = bundle.aews?.find((x) => {
+        if (x.team === ui.myTeam || x.key === guidedTarget.key) return false;
+        const st = live.inMatch ? live.aewStatuses?.[x.key] : undefined;
+        return !kSet.has(x.key) && st?.status !== 'dead';
+      });
+      return a ? { key: a.key, lbl: a.lbl } : null;
+    }
+    if (guidedTarget.kind === 'base') {
+      const sameKind = bundle.bases?.find(
+        (b) => b.team !== ui.myTeam && b.key !== guidedTarget.key && b.kind === guidedTarget.subKind && !kSet.has(b.key),
+      );
+      if (sameKind) return { key: sameKind.key, lbl: sameKind.lbl };
+      const anyBase = bundle.bases?.find((b) => b.team !== ui.myTeam && b.key !== guidedTarget.key && !kSet.has(b.key));
+      return anyBase ? { key: anyBase.key, lbl: anyBase.lbl } : null;
+    }
+    return null;
+  }, [bundle, guidedTarget, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses, live.aewStatuses]);
 
   const [size, setSize] = useState({ w: 900, h: 700 });
   const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio || 1, 3));
@@ -434,21 +466,26 @@ export const TacticalMapCanvas: React.FC = () => {
     wasInKillZoneRef.current = { key, inZone };
   }, [poiGuide?.active, poiGuide?.siteKey, poiGuide?.audioTone, activePoiSub, activeSpiPos, activePoiLethalM]);
 
-  // Live confirmation toast when a radar on the guided SAM site is destroyed via /hudmsg
+  // Live confirmation toast when a radar on the guided SAM or AEW site is destroyed via /hudmsg
   useEffect(() => {
-    if (!poiGuide?.active || !guidedSamSite || !live.hudFeed?.length) return;
+    if (!poiGuide?.active || !guidedTarget || !live.hudFeed?.length) return;
     const latest = live.hudFeed.find(
-      (ev) => ev.kind === 'sam_destroyed' && ev.siteKey === guidedSamSite.key && ev.component === 'radar',
+      (ev) =>
+        ev.siteKey === guidedTarget.key &&
+        ((ev.kind === 'sam_destroyed' && ev.component === 'radar') || ev.kind === 'aew_destroyed'),
     );
     if (latest && latest.id > lastHudKillToastIdRef.current) {
       lastHudKillToastIdRef.current = latest.id;
       addToast({
-        title: `RADAR DESTROYED · ${guidedSamSite.lbl}`,
+        title: `${evTitle(latest.kind)} · ${guidedTarget.lbl}`,
         message: latest.msg,
         level: 'success',
       });
     }
-  }, [poiGuide?.active, guidedSamSite, live.hudFeed, addToast]);
+    function evTitle(kind: string) {
+      return kind === 'aew_destroyed' ? 'AEW DESTROYED' : 'RADAR DESTROYED';
+    }
+  }, [poiGuide?.active, guidedTarget, live.hudFeed, addToast]);
 
   // Update 3-second fading breadcrumb trails for enemy aircraft on live updates
   useEffect(() => {
@@ -551,7 +588,11 @@ export const TacticalMapCanvas: React.FC = () => {
         setRulerProbe(null);
       } else if (k === ' ' && useTacStore.getState().poiGuide?.active) {
         e.preventDefault();
-        if (guidedSubTargets.length > 0) {
+        if (guidedSubTargets.length <= 1 && guidedTarget) {
+          if (!useTacStore.getState().ui.killedIds.includes(guidedTarget.key)) toggleKilled(guidedTarget.key);
+          if (nextAliveTarget) startPoiGuide(nextAliveTarget.key);
+          else stopPoiGuide();
+        } else if (guidedSubTargets.length > 0) {
           completeAndAdvancePoiSub(guidedSubTargets.map((st) => st.id));
         }
       } else if (k === 'r') {
@@ -583,7 +624,7 @@ export const TacticalMapCanvas: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setCamera, setRulerCoords, setRulerMode, toggleLayer, stopPoiGuide, completeAndAdvancePoiSub, guidedSubTargets]);
+  }, [setCamera, setRulerCoords, setRulerMode, toggleLayer, stopPoiGuide, completeAndAdvancePoiSub, guidedSubTargets, guidedTarget, nextAliveTarget, startPoiGuide, toggleKilled]);
 
   // Load vector roads JSON once per URL
   useEffect(() => {
@@ -774,10 +815,12 @@ export const TacticalMapCanvas: React.FC = () => {
     // Highlight selected cell with 3x3 keypad
     const findSel = () => {
       if (!bundle || !ui.selectedTargetKey) return null;
+      const rawAf = ui.selectedTargetKey.startsWith('af:') ? ui.selectedTargetKey.slice(3) : ui.selectedTargetKey;
       return (
         bundle.sams?.find((s) => s.key === ui.selectedTargetKey) ??
         bundle.bases?.find((b) => b.key === ui.selectedTargetKey) ??
         bundle.aews?.find((a) => a.key === ui.selectedTargetKey) ??
+        bundle.airfields?.find((af) => af.id === rawAf) ??
         bundle.ships?.find((sh) => sh.key === ui.selectedTargetKey) ??
         null
       );
@@ -1020,10 +1063,31 @@ export const TacticalMapCanvas: React.FC = () => {
             x: bx, y: by, r: Math.max(9, Math.round((isCoastal ? 11 : 9.5) * iconScale)),
             title: `${b.lbl}${isCoastal ? '' : ` (${b.kind})`}${dead ? ' [DESTROYED]' : ''}`,
             subtitle: `${b.g}-KP${b.kp} (${keypadLabel(b.kp)})`,
-            body: `AA: ${b.aa} · Click to inspect`,
+            body: `AA: ${b.aa} · Right-click → Guide Accurate POI${b.subs?.length ? ` (${b.subs.length} SPAA)` : ''}`,
             targetKey: b.key,
             worldX: b.x, worldZ: b.z,
           });
+
+          // 24x Pad Blueprint: render exact stationary base SPAA escorts when zoomed in (not active POI site)
+          const isGuidedBase = Boolean(poiGuide?.active && poiGuide.siteKey === b.key);
+          if (ui.camera.zoom >= 14 && !isGuidedBase && !dead && b.subs && b.subs.length > 0) {
+            for (const sub of b.subs) {
+              const [ux, uy] = worldToScreen(b.x + sub.dxM / 1000, b.z + sub.dzM / 1000, vp);
+              const isHighThreat = (sub.rangeKm ?? 0) >= 20;
+              ctx.save();
+              ctx.fillStyle = isHighThreat ? '#fb923c' : '#e879f9';
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 1.3;
+              ctx.beginPath();
+              ctx.moveTo(ux, uy - 6); ctx.lineTo(ux + 6, uy); ctx.lineTo(ux, uy + 6); ctx.lineTo(ux - 6, uy);
+              ctx.closePath();
+              ctx.fill(); ctx.stroke();
+              ctx.font = '700 9.5px monospace';
+              ctx.fillStyle = isHighThreat ? '#fed7aa' : '#f5d0fe';
+              ctx.fillText(abbreviateSpAA(sub.name), ux + 8, uy + 3);
+              ctx.restore();
+            }
+          }
         }
       }
 
@@ -1034,7 +1098,8 @@ export const TacticalMapCanvas: React.FC = () => {
           if (!isEnemy && !ui.layers.friendly) continue;
           const [rx, ry] = worldToScreen(r.x, r.z, vp);
           const isFocus = activeFocusKey === r.key;
-          const dead = killedSet.has(r.key);
+          const aewSt = ui.layers.live8111 && live.inMatch && isEnemy ? live.aewStatuses?.[r.key] : undefined;
+          const dead = killedSet.has(r.key) || aewSt?.status === 'dead';
           drawAewRadarSymbol(ctx, rx, ry, iconScale, {
             isEnemy,
             isFocus,
@@ -1403,11 +1468,65 @@ export const TacticalMapCanvas: React.FC = () => {
           hits.push({
             x: ax, y: ay, r: Math.max(11, Math.round(12 * iconScale)),
             title: `${isFriendly ? 'Friendly' : 'Enemy'} ${af.lbl}${af.car ? ' (Carrier)' : ''}`,
-            subtitle: `${af.g}-KP${af.kp}`,
-            body: `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km)`,
+            subtitle: `${af.g}-KP${af.kp}${af.aa && af.aa !== 'None' ? ` · AA: ${af.aa}` : ''}`,
+            body: !af.car && af.subs?.length
+              ? `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km) · Right-click → Guide Airfield AA POI (${af.subs.length} SPAA)`
+              : `(${af.x.toFixed(1)}, ${af.z.toFixed(1)} km)`,
             afId: af.id,
+            targetKey: !isFriendly && !af.car ? `af:${af.id}` : undefined,
             worldX: af.x, worldZ: af.z,
           });
+
+          // 24x Airfield AA Blueprint: plot exact stationary HQ-11 / SPYDER AIO / Pantsir / Crotale / 2S6 units around runway
+          const isGuidedAf = Boolean(poiGuide?.active && (poiGuide.siteKey === `af:${af.id}` || poiGuide.siteKey === af.id));
+          if (ui.camera.zoom >= 14 && !af.car && !isGuidedAf && af.subs && af.subs.length > 0 && (!isFriendly || ui.layers.friendly)) {
+            const perType = new Map<string, number>();
+            for (const sub of af.subs) {
+              const [ux, uy] = worldToScreen(af.x + sub.dxM / 1000, af.z + sub.dzM / 1000, vp);
+              const abbr = abbreviateSpAA(sub.name);
+              const idx = (perType.get(abbr) ?? 0) + 1;
+              perType.set(abbr, idx);
+              const isLR = (sub.rangeKm ?? 0) >= 25;
+              const isMid = (sub.rangeKm ?? 0) >= 20;
+              ctx.save();
+              if (isLR) {
+                // High-threat 30 km Airfield SAM (HQ-11 / SPYDER AIO)
+                ctx.fillStyle = isFriendly ? '#38bdf8' : '#ef4444';
+                ctx.strokeStyle = '#fef08a';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(ux, uy - 7.5); ctx.lineTo(ux + 7, uy + 5.5); ctx.lineTo(ux - 7, uy + 5.5);
+                ctx.closePath();
+                ctx.fill(); ctx.stroke();
+              } else {
+                // SHORAD / Medium Airfield AA (Pantsir-S1 / Crotale NG / 2S6)
+                ctx.fillStyle = isFriendly ? '#22d3ee' : isMid ? '#fb923c' : '#e879f9';
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.3;
+                ctx.beginPath();
+                ctx.moveTo(ux, uy - 6); ctx.lineTo(ux + 6, uy); ctx.lineTo(ux, uy + 6); ctx.lineTo(ux - 6, uy);
+                ctx.closePath();
+                ctx.fill(); ctx.stroke();
+              }
+              ctx.font = '700 9.5px monospace';
+              ctx.fillStyle = isLR ? '#fef08a' : isMid ? '#fed7aa' : '#f5d0fe';
+              ctx.fillText(`${abbr}#${idx}`, ux + 8, uy + 3);
+              ctx.restore();
+
+              hits.push({
+                x: ux,
+                y: uy,
+                r: 11,
+                title: `${af.lbl} — ${sub.name || 'Airfield AA'} #${idx}`,
+                subtitle: `${sub.rangeKm ? `${Math.round(sub.rangeKm)} km threat` : 'Airfield AA'} · Offset (${Math.round(sub.dxM)}m E, ${Math.round(sub.dzM)}m N)`,
+                body: 'Right-click airfield → Guide Airfield AA POI',
+                afId: af.id,
+                targetKey: !isFriendly ? `af:${af.id}` : undefined,
+                worldX: af.x + sub.dxM / 1000,
+                worldZ: af.z + sub.dzM / 1000,
+              });
+            }
+          }
         }
       }
     }
@@ -1941,6 +2060,189 @@ export const TacticalMapCanvas: React.FC = () => {
       ctx.restore();
     }
 
+    // 16b. Stationary Non-SAM Target Precision POI Blueprint & Rings (Airfield AA, Base SPAA, AEW, Depots, TBMs, Coastal ASM)
+    if (poiGuide?.active && guidedTarget && guidedTarget.kind !== 'sam' && activePoiSub) {
+      const [atx, aty] = worldToScreen(activePoiSub.xKm, activePoiSub.zKm, vp);
+      for (const ringM of [50, 100]) {
+        const rPx = kmToPx(ringM / 1000, vp);
+        if (rPx >= 14 && rPx <= Math.max(cssW, cssH) * 1.4) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath(); ctx.arc(atx, aty, rPx, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '700 9px monospace';
+          ctx.fillStyle = 'rgba(203, 213, 225, 0.7)';
+          ctx.fillText(`${ringM}m`, atx + 4, aty - rPx + 10);
+          ctx.restore();
+        }
+      }
+      const lethalPx = Math.max(8, kmToPx(activePoiLethalM / 1000, vp));
+      const inZone = activeSpiPos
+        ? Math.hypot(activeSpiPos.xKm - activePoiSub.xKm, activeSpiPos.zKm - activePoiSub.zKm) * 1000 <= activePoiLethalM
+        : false;
+      ctx.save();
+      ctx.fillStyle = inZone ? 'rgba(52, 211, 153, 0.14)' : 'rgba(250, 204, 21, 0.08)';
+      ctx.strokeStyle = inZone ? '#34d399' : '#facc15';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(atx, aty, lethalPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(atx, aty, 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      // Multi-unit blueprint overlay for Airfield AA (6x SPAA + RWY) and Base SPAA escorts
+      if (guidedSubTargets.length > 1) {
+        const doneSubSet = new Set(poiGuide.completedSubIds ?? []);
+        const [padCx, padCy] = worldToScreen(guidedTarget.x, guidedTarget.z, vp);
+        interface NonSamSubLbl {
+          ux: number;
+          uy: number;
+          bx: number;
+          by: number;
+          tw: number;
+          th: number;
+          txt: string;
+          stroke: string;
+          fill: string;
+          priority: number;
+        }
+        const subLabels: NonSamSubLbl[] = [];
+
+        for (const sub of guidedSubTargets) {
+          const [ux, uy] = worldToScreen(sub.xKm, sub.zKm, vp);
+          const isAct = sub.id === activePoiSub.id;
+          const isDone = doneSubSet.has(sub.id);
+          const dM = activeSpiPos
+            ? Math.hypot(sub.xKm - activeSpiPos.xKm, sub.zKm - activeSpiPos.zKm) * 1000
+            : null;
+          const willKill = dM !== null && dM <= activePoiLethalM;
+          const isLR = (sub.rangeKm ?? 0) >= 25;
+
+          ctx.save();
+          if (willKill) {
+            ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
+            ctx.strokeStyle = '#34d399';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(ux, uy, isAct ? 13 : 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          } else if (isAct) {
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(ux, uy, 12, 0, Math.PI * 2); ctx.stroke();
+          }
+
+          if (sub.role === 'A') {
+            if (isLR) {
+              ctx.fillStyle = isDone ? '#475569' : '#ef4444';
+              ctx.strokeStyle = '#fef08a';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(ux, uy - 8.5); ctx.lineTo(ux + 7.5, uy + 6.5); ctx.lineTo(ux - 7.5, uy + 6.5);
+              ctx.closePath();
+              ctx.fill(); ctx.stroke();
+            } else {
+              ctx.fillStyle = isDone ? '#475569' : sub.isRadar ? '#fb923c' : '#e879f9';
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.moveTo(ux, uy - 7); ctx.lineTo(ux + 7, uy); ctx.lineTo(ux, uy + 7); ctx.lineTo(ux - 7, uy);
+              ctx.closePath();
+              ctx.fill(); ctx.stroke();
+            }
+          } else {
+            ctx.fillStyle = isDone ? '#475569' : '#38bdf8';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(ux, uy, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          }
+          ctx.restore();
+
+          const parts = [sub.label];
+          if (isDone) parts.push('✓ DONE');
+          else if (willKill && dM !== null) parts.push(`✓ KILL ${Math.round(dM)}m`);
+          else if (dM !== null && dM <= 1800) parts.push(`${Math.round(dM)}m`);
+          const lblTxt = parts.join(' · ');
+          ctx.font = '700 10px monospace';
+          const tw = ctx.measureText(lblTxt).width + 8;
+          const th = 16;
+
+          let rdx = ux - padCx;
+          let rdy = uy - padCy;
+          const rlen = Math.hypot(rdx, rdy);
+          if (rlen < 1) {
+            rdx = 0;
+            rdy = -1;
+          } else {
+            rdx /= rlen;
+            rdy /= rlen;
+          }
+          const offsetDist = isAct ? 30 : 22;
+          const bx = ux + rdx * offsetDist - (rdx < -0.25 ? tw : rdx > 0.25 ? 0 : tw / 2);
+          const by = uy + rdy * offsetDist - th / 2;
+
+          subLabels.push({
+            ux,
+            uy,
+            bx,
+            by,
+            tw,
+            th,
+            txt: lblTxt,
+            stroke: willKill ? '#34d399' : isAct ? '#facc15' : isDone ? '#64748b' : isLR ? '#ef4444' : sub.isRadar ? '#fb923c' : '#e879f9',
+            fill: willKill ? '#6ee7b7' : isAct ? '#fef08a' : isDone ? '#94a3b8' : '#f8fafc',
+            priority: isAct ? 100 : willKill ? 90 : isLR ? 82 : sub.isRadar ? 72 : isDone ? 20 : 50,
+          });
+
+          hits.push({
+            x: ux,
+            y: uy,
+            r: 13,
+            title: `${guidedTarget.lbl} — ${sub.label}`,
+            subtitle: dM !== null ? `${Math.round(dM)} m from SPI` : `Offset (${Math.round(sub.dxM)}m E, ${Math.round(sub.dzM)}m N)`,
+            body: isDone ? 'Tasked (click to re-select)' : 'Click/tap to lock POI Guidance onto this unit',
+            targetKey: guidedTarget.key,
+            subId: sub.id,
+            worldX: sub.xKm,
+            worldZ: sub.zKm,
+          });
+        }
+
+        subLabels.sort((a, b) => b.priority - a.priority);
+        const settledBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+        for (const sl of subLabels) {
+          let x = sl.bx;
+          let y = sl.by;
+          for (let iter = 0; iter < 12; iter++) {
+            const hit = settledBoxes.find(
+              (b) => x < b.x1 + 3 && x + sl.tw + 3 > b.x0 && y < b.y1 + 3 && y + sl.th + 3 > b.y0,
+            );
+            if (!hit) break;
+            const pushUp = sl.uy <= (hit.y0 + hit.y1) / 2;
+            y = pushUp ? hit.y0 - sl.th - 4 : hit.y1 + 4;
+          }
+          settledBoxes.push({ x0: x, y0: y, x1: x + sl.tw, y1: y + sl.th });
+
+          const lx = Math.max(x, Math.min(x + sl.tw, sl.ux));
+          const ly = Math.max(y, Math.min(y + sl.th, sl.uy));
+          ctx.save();
+          ctx.strokeStyle = sl.stroke;
+          ctx.globalAlpha = 0.72;
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(sl.ux, sl.uy); ctx.lineTo(lx, ly); ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = 'rgba(4, 10, 20, 0.94)';
+          ctx.strokeStyle = sl.stroke;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath(); ctx.roundRect(x, y, sl.tw, sl.th, 4); ctx.fill(); ctx.stroke();
+          ctx.font = '700 10px monospace';
+          ctx.fillStyle = sl.fill;
+          ctx.fillText(sl.txt, x + 4, y + 11);
+          ctx.restore();
+        }
+      }
+    }
+
     // 17. Precision POI True-Scale Bomb Splash Overlay & Correction Arrow (works both live & Sim POI!)
     if (poiGuide?.active && activePoiSub && activeSpiPos) {
       const [spix, spiy] = worldToScreen(activeSpiPos.xKm, activeSpiPos.zKm, vp);
@@ -2094,12 +2396,19 @@ export const TacticalMapCanvas: React.FC = () => {
     cam: ui.camera,
   });
 
-  const findHitAt = (sx: number, sy: number): CanvasHitItem | null => {
+  const findHitAt = (sx: number, sy: number, extraR = 0): CanvasHitItem | null => {
     for (let i = hitsRef.current.length - 1; i >= 0; i--) {
       const h = hitsRef.current[i];
-      if (Math.hypot(sx - h.x, sy - h.y) <= h.r) return h;
+      if (Math.hypot(sx - h.x, sy - h.y) <= h.r + extraR) return h;
     }
     return null;
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
   const handleWheel: React.WheelEventHandler<HTMLCanvasElement> = (e) => {
@@ -2119,55 +2428,142 @@ export const TacticalMapCanvas: React.FC = () => {
     setCamera(wx - (sx - size.w / 2) / nextPxPerKm, wz + (sy - size.h / 2) / nextPxPerKm, nextZoom);
   };
 
-  const handleMouseDown: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
-    if (e.button === 2) return; // handled by onContextMenu
+  const startPinchFromPointers = () => {
+    const pts = Array.from(pointersRef.current.values());
+    if (pts.length < 2) return;
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const dist = Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+    const midX = (p0.x + p1.x) / 2;
+    const midY = (p0.y + p1.y) / 2;
+    const [anchorWx, anchorWz] = screenToWorld(midX, midY, makeVp());
+    pinchRef.current = {
+      startDist: dist,
+      startZoom: ui.camera.zoom,
+      anchorWx,
+      anchorWz,
+    };
+    dragRef.current.mode = null;
+    cancelLongPress();
+    if (ui.layers.liveFollowPlayer) toggleLayer('liveFollowPlayer', false);
+    if (poiGuide?.active && poiGuide.autoZoom) setPoiGuideAutoZoom(false);
+  };
+
+  const handlePointerDown: React.PointerEventHandler<HTMLCanvasElement> = (e) => {
+    if (e.pointerType === 'mouse' && e.button === 2) return; // handled by onContextMenu
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic events
+    }
     setCtxMenu(null);
+    longPressFiredRef.current = false;
+
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+    if (pointersRef.current.size === 2) {
+      startPinchFromPointers();
+      return;
+    }
+    if (pointersRef.current.size > 2) return;
+
     if (e.shiftKey || rulerMode) {
       const [wx, wz] = screenToWorld(sx, sy, makeVp());
       dragRef.current = { mode: 'ruler', startX: sx, startY: sy, startCx: wx, startCz: wz, moved: false };
       setRulerCoords({ x0: wx, z0: wz, x1: wx, z1: wz });
     } else {
       dragRef.current = { mode: 'pan', startX: sx, startY: sy, startCx: ui.camera.cx, startCz: ui.camera.cz, moved: false };
+      if (e.pointerType === 'touch') {
+        cancelLongPress();
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          if (pointersRef.current.size !== 1 || dragRef.current.moved) return;
+          longPressFiredRef.current = true;
+          const [wx, wz] = screenToWorld(sx, sy, makeVp());
+          const found = findHitAt(sx, sy, 12);
+          setCtxMenu({
+            sx,
+            sy,
+            wx: found?.worldX ?? wx,
+            wz: found?.worldZ ?? wz,
+            targetKey: found?.targetKey,
+            targetLabel: found?.title,
+            afId: found?.afId,
+          });
+        }, 450);
+      }
     }
   };
 
-  const handleMouseMove: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+  const handlePointerMove: React.PointerEventHandler<HTMLCanvasElement> = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const [wx, wz] = screenToWorld(sx, sy, makeVp());
-    setCursorWorld({ x: wx, z: wz });
+    const isTouch = e.pointerType === 'touch';
 
-    // Debounced live cursor elevation
-    if (cursorProbeTimerRef.current !== null) window.clearTimeout(cursorProbeTimerRef.current);
-    cursorProbeTimerRef.current = window.setTimeout(() => {
-      void probeMapPhysics({
-        mapId: ui.mapId,
-        mirror: ui.mirror,
-        myTeam: ui.myTeam,
-        altM: ui.layers.losAltM || 1500,
-        x: wx,
-        z: wz,
-        killedIds: ui.killedIds,
-      }).then((res) => {
-        if (res) setCursorElevM(res.elevM);
-      });
-    }, 140);
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+    }
+
+    // 2-finger pinch + pan anchored at midpoint
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      const pts = Array.from(pointersRef.current.values());
+      const p0 = pts[0];
+      const p1 = pts[1];
+      const dist = Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+      const midX = (p0.x + p1.x) / 2;
+      const midY = (p0.y + p1.y) / 2;
+      const nextZoom = Math.max(1, Math.min(320, pinchRef.current.startZoom * (dist / pinchRef.current.startDist)));
+      const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
+      const nextPxPerKm = baseScale * nextZoom;
+      setCamera(
+        pinchRef.current.anchorWx - (midX - size.w / 2) / nextPxPerKm,
+        pinchRef.current.anchorWz + (midY - size.h / 2) / nextPxPerKm,
+        nextZoom,
+      );
+      return;
+    }
+
+    const [wx, wz] = screenToWorld(sx, sy, makeVp());
+    if (!isTouch || pointersRef.current.size === 1) {
+      setCursorWorld({ x: wx, z: wz });
+    }
+
+    // Debounced live cursor elevation (skip during active touch drag)
+    if (!isTouch) {
+      if (cursorProbeTimerRef.current !== null) window.clearTimeout(cursorProbeTimerRef.current);
+      cursorProbeTimerRef.current = window.setTimeout(() => {
+        void probeMapPhysics({
+          mapId: ui.mapId,
+          mirror: ui.mirror,
+          myTeam: ui.myTeam,
+          altM: ui.layers.losAltM || 1500,
+          x: wx,
+          z: wz,
+          killedIds: ui.killedIds,
+        }).then((res) => {
+          if (res) setCursorElevM(res.elevM);
+        });
+      }, 140);
+    }
 
     const d = dragRef.current;
     if (d.mode === 'ruler') {
       d.moved = true;
+      cancelLongPress();
       setRulerCoords({ x0: d.startCx, z0: d.startCz, x1: wx, z1: wz });
       return;
     }
     if (d.mode === 'pan') {
       const dx = sx - d.startX;
       const dy = sy - d.startY;
-      if (Math.hypot(dx, dy) > 3) {
+      const threshold = isTouch ? 10 : 3;
+      if (Math.hypot(dx, dy) > threshold) {
         d.moved = true;
+        cancelLongPress();
         if (ui.layers.liveFollowPlayer) {
           toggleLayer('liveFollowPlayer', false);
         }
@@ -2175,27 +2571,71 @@ export const TacticalMapCanvas: React.FC = () => {
           setPoiGuideAutoZoom(false);
         }
       }
-      const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
-      const pxPerKm = baseScale * ui.camera.zoom;
-      setCamera(d.startCx - dx / pxPerKm, d.startCz + dy / pxPerKm, ui.camera.zoom);
+      if (d.moved || !isTouch) {
+        const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
+        const pxPerKm = baseScale * ui.camera.zoom;
+        setCamera(d.startCx - dx / pxPerKm, d.startCz + dy / pxPerKm, ui.camera.zoom);
+      }
       return;
     }
 
-    const found = findHitAt(sx, sy);
-    setHovered(found ? { x: sx, y: sy, item: found } : null);
-    setHoveredTargetKey(found?.targetKey ?? null);
+    if (!isTouch) {
+      const found = findHitAt(sx, sy);
+      setHovered(found ? { x: sx, y: sy, item: found } : null);
+      setHoveredTargetKey(found?.targetKey ?? null);
+    }
   };
 
-  const handleMouseUp: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+  const handlePointerUp: React.PointerEventHandler<HTMLCanvasElement> = (e) => {
+    cancelLongPress();
+    const isTouch = e.pointerType === 'touch';
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (pointersRef.current.size > 0) {
+      // Transition cleanly back to 1-finger pan if another finger remains down
+      const rem = Array.from(pointersRef.current.values())[0];
+      dragRef.current = {
+        mode: 'pan',
+        startX: rem.x,
+        startY: rem.y,
+        startCx: ui.camera.cx,
+        startCz: ui.camera.cz,
+        moved: true,
+      };
+      return;
+    }
+
     const d = dragRef.current;
-    const wasClick = d.mode === 'pan' && !d.moved;
+    const wasClick = d.mode === 'pan' && !d.moved && !longPressFiredRef.current;
     dragRef.current.mode = null;
 
     if (wasClick) {
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const found = findHitAt(sx, sy);
+      const found = findHitAt(sx, sy, isTouch ? 10 : 0);
+
+      // Touch double-tap zoom
+      if (isTouch) {
+        const now = Date.now();
+        const prevTap = lastTouchTapRef.current;
+        if (prevTap && now - prevTap.t < 320 && Math.hypot(sx - prevTap.x, sy - prevTap.y) < 28) {
+          lastTouchTapRef.current = null;
+          if (found?.worldX !== undefined && found?.worldZ !== undefined) {
+            if (found.targetKey) selectTarget(found.targetKey);
+            setCamera(found.worldX, found.worldZ, 24);
+            setInspectorTab('inspect');
+            if (!drawerOpen) setDrawerOpen(true);
+            return;
+          }
+          const [wx, wz] = screenToWorld(sx, sy, makeVp());
+          setCamera(wx, wz, Math.min(140, ui.camera.zoom * 2.2));
+          return;
+        }
+        lastTouchTapRef.current = { t: now, x: sx, y: sy };
+      }
 
       // Clicking a sub-unit inside active POI Guidance locks onto it immediately
       if (found?.subId && poiGuide?.active) {
@@ -2230,6 +2670,13 @@ export const TacticalMapCanvas: React.FC = () => {
         }
       }
     }
+  };
+
+  const handlePointerCancel: React.PointerEventHandler<HTMLCanvasElement> = (e) => {
+    cancelLongPress();
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) dragRef.current.mode = null;
   };
 
   const handleDoubleClick: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
@@ -2291,15 +2738,16 @@ export const TacticalMapCanvas: React.FC = () => {
     >
       <canvas
         ref={canvasRef}
-        className={`w-full h-full block ${rulerMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+        className={`w-full h-full block touch-canvas ${rulerMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
         onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handlePointerCancel}
         onDoubleClick={handleDoubleClick}
         onContextMenu={handleContextMenu}
         onMouseLeave={() => {
-          dragRef.current.mode = null;
           setHovered(null);
           setHoveredTargetKey(null);
         }}
@@ -2310,7 +2758,7 @@ export const TacticalMapCanvas: React.FC = () => {
         <div
           className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border backdrop-blur-md text-xs pointer-events-auto shadow-lg"
           style={{
-            backgroundColor: 'rgba(8, 16, 28, 0.88)',
+            backgroundColor: 'var(--glass)',
             borderColor: 'var(--border-strong)',
             color: '#e2e8f0',
           }}
@@ -2443,7 +2891,7 @@ export const TacticalMapCanvas: React.FC = () => {
         {live.inMatch && ui.layers.live8111 && (
           <div
             className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac pointer-events-auto shadow-lg w-fit"
-            style={{ backgroundColor: 'rgba(6, 14, 24, 0.92)', borderColor: '#34d399', color: '#e2e8f0' }}
+            style={{ backgroundColor: 'var(--glass-strong)', borderColor: '#34d399', color: '#e2e8f0' }}
           >
             <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
               <i className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block" />
@@ -2641,7 +3089,7 @@ export const TacticalMapCanvas: React.FC = () => {
           }}
         >
           <Ruler className="w-3.5 h-3.5" />
-          <span>Ruler</span>
+          <span className="hidden md:inline">Ruler</span>
         </button>
 
         {rulerCoords && (
@@ -2681,7 +3129,12 @@ export const TacticalMapCanvas: React.FC = () => {
         {ui.camera.zoom < 14 && ui.selectedTargetKey && (
           <button
             onClick={() => {
-              const s = bundle?.sams?.find((x) => x.key === ui.selectedTargetKey) ?? bundle?.bases?.find((x) => x.key === ui.selectedTargetKey);
+              const rawAf = ui.selectedTargetKey!.startsWith('af:') ? ui.selectedTargetKey!.slice(3) : ui.selectedTargetKey!;
+              const s =
+                bundle?.sams?.find((x) => x.key === ui.selectedTargetKey) ??
+                bundle?.bases?.find((x) => x.key === ui.selectedTargetKey) ??
+                bundle?.aews?.find((x) => x.key === ui.selectedTargetKey) ??
+                bundle?.airfields?.find((x) => x.id === rawAf);
               if (s) setCamera(s.x, s.z, 24);
             }}
             title="Zoom to Pad Blueprint (24×)"
@@ -2734,7 +3187,7 @@ export const TacticalMapCanvas: React.FC = () => {
           {/* 1-Click Quick Layer Pills */}
           <div
             className="flex flex-wrap items-center gap-1 p-1 rounded-lg border backdrop-blur-md text-[10px] shadow-lg w-fit"
-            style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border-strong)' }}
+            style={{ backgroundColor: 'var(--glass)', borderColor: 'var(--border-strong)' }}
           >
             <button
               onClick={() => toggleLayer('los')}
@@ -2850,27 +3303,43 @@ export const TacticalMapCanvas: React.FC = () => {
         <div
           className="fixed z-40 w-60 py-1 rounded-lg border shadow-2xl text-xs backdrop-blur-md"
           style={{
-            left: Math.min(window.innerWidth - 250, ctxMenu.sx + (containerRef.current?.getBoundingClientRect().left ?? 0)),
-            top: Math.min(window.innerHeight - 210, ctxMenu.sy + (containerRef.current?.getBoundingClientRect().top ?? 0)),
+            left: Math.max(8, Math.min(window.innerWidth - 252, ctxMenu.sx + (containerRef.current?.getBoundingClientRect().left ?? 0))),
+            top: Math.max(8, Math.min(window.innerHeight - 230, ctxMenu.sy + (containerRef.current?.getBoundingClientRect().top ?? 0))),
             backgroundColor: 'rgba(8, 16, 28, 0.97)',
             borderColor: 'var(--border-strong)',
             color: '#f1f5f9',
           }}
         >
+          {(() => {
+            const ctxKey = ctxMenu.targetKey ?? (ctxMenu.afId ? `af:${ctxMenu.afId}` : '');
+            const ctxGuided = ctxKey ? resolveGuidedTarget(bundle, ctxKey) : null;
+            if (!ctxGuided) return null;
+            const isSam = ctxGuided.kind === 'sam';
+            const isAfWithAA = ctxGuided.kind === 'airfield' && (ctxGuided.subs?.length ?? 0) > 0;
+            const isBaseWithAA = ctxGuided.kind === 'base' && (ctxGuided.subs?.length ?? 0) > 0;
+            return (
+              <button
+                onClick={() => {
+                  startPoiGuide(ctxGuided.key);
+                  setCtxMenu(null);
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-emerald-500/20 cursor-pointer font-extrabold text-emerald-300 flex items-center gap-1.5 border-b border-emerald-500/30"
+              >
+                <Target className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {isSam
+                    ? 'Guide POI (Radars)'
+                    : isAfWithAA
+                      ? `Guide Airfield AA (${ctxGuided.subs?.length})`
+                      : isBaseWithAA
+                        ? `Guide POI (+${ctxGuided.subs?.length} AA)`
+                        : 'Guide POI'}
+                </span>
+              </button>
+            );
+          })()}
           {ctxMenu.targetKey && (
             <>
-              {bundle?.sams?.some((s) => s.key === ctxMenu.targetKey) && (
-                <button
-                  onClick={() => {
-                    startPoiGuide(ctxMenu.targetKey!);
-                    setCtxMenu(null);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-emerald-500/20 cursor-pointer font-extrabold text-emerald-300 flex items-center gap-1.5 border-b border-emerald-500/30"
-                >
-                  <Target className="w-3.5 h-3.5 shrink-0" />
-                  <span>Guide Accurate POI (Radars First)</span>
-                </button>
-              )}
               <button
                 onClick={() => {
                   selectTarget(ctxMenu.targetKey!);
@@ -2881,7 +3350,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 }}
                 className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer font-semibold text-cyan-300"
               >
-                Inspect &amp; 24× Blueprint
+                24× Blueprint
               </button>
               <button
                 onClick={() => {
@@ -2890,7 +3359,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 }}
                 className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
               >
-                {killedSet.has(ctxMenu.targetKey) ? 'Restore Active Site' : 'Mark Site Destroyed'}
+                {killedSet.has(ctxMenu.targetKey) ? 'Restore Site' : 'Mark Destroyed'}
               </button>
               <div className="my-1 border-t border-slate-700" />
             </>
@@ -2903,7 +3372,7 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
           >
-            Measure LOS From Here
+            Ruler / LOS Here
           </button>
           <button
             onClick={() => {
@@ -2930,7 +3399,7 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
           >
-            Probe Elev &amp; Threat LOS
+            Probe Threat LOS
           </button>
           <button
             onClick={() => {
@@ -2941,7 +3410,7 @@ export const TacticalMapCanvas: React.FC = () => {
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-white/10 cursor-pointer"
           >
-            Copy WT Grid-KP
+            Copy Grid-KP
           </button>
           <button
             onClick={() => { setCamera(0, 0, 1.05); setCtxMenu(null); }}
@@ -2952,19 +3421,20 @@ export const TacticalMapCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* Precision POI Guidance Director HUD */}
-      {guidedSamSite && activePoiSub && (
+      {/* Precision POI Guidance Director HUD (All Stationary Targets) */}
+      {guidedTarget && activePoiSub && (
         <PoiGuideHUD
-          site={guidedSamSite}
+          target={guidedTarget}
           subTargets={guidedSubTargets}
           activeSub={activePoiSub}
           spiPos={activeSpiPos}
-          samStatus={live.inMatch ? live.samStatuses?.[guidedSamSite.key] : undefined}
-          nextAliveLabel={nextAliveSam?.lbl}
+          samStatus={live.inMatch && guidedTarget.kind === 'sam' ? live.samStatuses?.[guidedTarget.key] : undefined}
+          aewStatus={live.inMatch && guidedTarget.kind === 'aew' ? live.aewStatuses?.[guidedTarget.key] : undefined}
+          nextAliveLabel={nextAliveTarget?.lbl}
           onMarkDeadAndNext={() => {
-            if (!killedSet.has(guidedSamSite.key)) toggleKilled(guidedSamSite.key);
-            if (nextAliveSam) {
-              startPoiGuide(nextAliveSam.key);
+            if (!killedSet.has(guidedTarget.key)) toggleKilled(guidedTarget.key);
+            if (nextAliveTarget) {
+              startPoiGuide(nextAliveTarget.key);
             } else {
               stopPoiGuide();
             }
@@ -2993,7 +3463,7 @@ export const TacticalMapCanvas: React.FC = () => {
       {/* Bottom Live Cursor Telemetry Bar */}
       <div
         className="absolute bottom-2.5 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border backdrop-blur-md text-[11px] font-mono-tac pointer-events-none"
-        style={{ backgroundColor: 'rgba(8, 16, 28, 0.88)', borderColor: 'var(--border)', color: '#cbd5e1' }}
+        style={{ backgroundColor: 'var(--glass)', borderColor: 'var(--border)', color: '#cbd5e1' }}
       >
         <div className="flex items-center gap-3.5">
           <span className="flex items-center gap-1.5 text-cyan-300 font-bold">
@@ -3011,9 +3481,11 @@ export const TacticalMapCanvas: React.FC = () => {
             <span className="text-emerald-300 font-semibold">PAD BLUEPRINT</span>
           )}
         </div>
-        <div className="text-slate-400 truncate max-w-sm">
-          {hovered ? hovered.item.title : 'Right-click menu · R Ruler/LOS · L Threat LOS'}
-        </div>
+        {hovered && (
+          <div className="text-slate-300 truncate max-w-sm">
+            {hovered.item.title}
+          </div>
+        )}
       </div>
     </div>
   );

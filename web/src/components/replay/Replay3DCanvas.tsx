@@ -1451,11 +1451,11 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
 
   return (
     <div
-      className="relative w-full h-full overflow-hidden select-none bg-[#040b16]"
+      className="relative w-full h-full overflow-hidden select-none touch-canvas bg-[#040b16]"
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      <div ref={mountRef} className="w-full h-full touch-canvas cursor-grab active:cursor-grabbing" />
 
       {/* Crisp Retina HTML-Projected 3D Callout Tags & Ace Combat Target Lock Reticles */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">

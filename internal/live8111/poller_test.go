@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/wttac/wt-tac/internal/model"
 )
@@ -157,6 +158,8 @@ func TestClassifyLiveUnitsAndSide(t *testing.T) {
 		{"ground_model", "Strongpoint", "#fa0C00", "stronghold", "enemy"},
 		{"ground_model", "MissileDestroyer", "#fa0C00", "ship_warship", "enemy"},
 		{"ground_model", "AircraftCarrier", "#174DFF", "ship_carrier", "friendly"},
+		{"ground_model", "TankDestroyer", "#fa0C00", "armor", "enemy"},
+		{"ground_model", "AmmoCarrier", "#fa0C00", "wheeled", "enemy"},
 		{"ground_model", "MLRS", "#fa0C00", "artillery", "enemy"},
 		{"ground_model", "MediumTank", "#fa0C00", "armor", "enemy"},
 		{"ground_model", "IFV", "#fa0C00", "armor", "enemy"},
@@ -395,7 +398,7 @@ func TestPollerLiveSPIAndHotSamAttribution(t *testing.T) {
 		case "/state":
 			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 7500.0, "M": 1.15})
 		case "/map_obj.json":
-			px, py := toNorm(-20.0, -10.0)
+			px, py := toNorm(15.0, -9.0) // 19.6 km from SAMP/T #01 (close standoff)
 			af1x, af1y := toNorm(-50.0, -35.0)
 			af2x, af2y := toNorm(45.0, 35.0)
 			// SPI placed 15 m East and 5 m North of SAMP/T #01 T (TRK) radar (34.612, -9.008) -> (34.627, -9.003)
@@ -464,8 +467,11 @@ func TestPollerLiveSPIAndHotSamAttribution(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected sam_sampt_01 in HotSams, got %+v", st3.HotSams)
 	}
-	if hot.Kills != 1 || hot.Intercepts != 1 || hot.LastVictim != "WingmanBravo" {
+	if hot.Kills != 1 || hot.Intercepts != 0 || hot.LastVictim != "WingmanBravo" {
 		t.Fatalf("unexpected HotSam stats: %+v", hot)
+	}
+	if !st3.SamStatuses["sam_sampt_01"].CoverHot {
+		t.Fatalf("expected SHORAD ItO 90M intercept to set CoverHot=true on sam_sampt_01, got %+v", st3.SamStatuses["sam_sampt_01"])
 	}
 	if len(st3.LiveDeaths) == 0 || !st3.LiveDeaths[0].HasPos || st3.LiveDeaths[0].SiteKey != "sam_sampt_01" || st3.LiveDeaths[0].Confidence != "high" {
 		t.Fatalf("unexpected LiveDeaths[0]: %+v", st3.LiveDeaths)
@@ -576,7 +582,7 @@ func TestPollerLiveSamLivenessLifecycle(t *testing.T) {
 		case "/state":
 			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 6500.0, "M": 1.05})
 		case "/map_obj.json":
-			px, py := toNorm(-20.0, -10.0)
+			px, py := toNorm(15.0, -9.0) // 19.6 km from SAMP/T #01 (close standoff)
 			af1x, af1y := toNorm(-50.0, -35.0)
 			af2x, af2y := toNorm(45.0, 35.0)
 			objs := []map[string]any{
@@ -881,5 +887,400 @@ func TestPollerBrokenMapInfoValidFalseRecovery(t *testing.T) {
 	stHangar := p.PollOnce(context.Background())
 	if stHangar.InMatch {
 		t.Fatalf("expected InMatch=false in hangar, got %+v", stHangar)
+	}
+}
+
+func TestParseHudDamageRejectsMissileShootdowns(t *testing.T) {
+	rejected := []string{
+		`PlayerA (J-15T) destroyed 380mm_aster_30`,
+		`PlayerB (F-35A) destroyed 48n6dm`,
+		`PlayerC (Su-30SM2) destroyed 5v55r`,
+		`PlayerD (F-15EX) destroyed weapons/su_kh_69/short`,
+	}
+	for _, msg := range rejected {
+		if parsed, ok := ParseHudDamageLine(msg); ok {
+			t.Errorf("expected %q to be rejected as munition shootdown, got %+v", msg, parsed)
+		}
+	}
+
+	pTads, ok := ParseHudDamageLine(`Pilot (F/A-18E) destroyed "BUK-M3" (TADS)`)
+	if !ok || pTads.Kind != "sam_destroyed" || pTads.Component != "radar" || pTads.Sam.Canonical != "Buk-M3" {
+		t.Errorf("unexpected parse for BUK-M3 TADS: ok=%v parsed=%+v", ok, pTads)
+	}
+
+	pAewRu, ok := ParseHudDamageLine(`Pilot (F-35A) destroyed tankModels/ussr_ai_aew_radar_55j6`)
+	if !ok || pAewRu.Kind != "aew_destroyed" || pAewRu.Sam.Team != 1 {
+		t.Errorf("unexpected parse for 55Zh6 AEW: ok=%v parsed=%+v", ok, pAewRu)
+	}
+
+	pAewUs, ok := ParseHudDamageLine(`Pilot (Su-30SM2) destroyed TPS-59`)
+	if !ok || pAewUs.Kind != "aew_destroyed" || pAewUs.Sam.Team != 2 {
+		t.Errorf("unexpected parse for TPS-59 AEW: ok=%v parsed=%+v", ok, pAewUs)
+	}
+}
+
+func TestShoradCoverDoesNotReviveDeadSam(t *testing.T) {
+	bundle := &model.NEMapBundle{
+		MapID: "archipelago", Label: "Archipelago", Mirror: true, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			{
+				Key: "s300_01", Label: "S-300 #01", System: "S-300", Team: 1, IsLong: true, XKm: 20, ZKm: 10, CoverDesc: "2x Pantsir-S1", CoverCount: 2,
+				Subs: []model.SubUnitOffset{
+					{Role: "T", DxM: 0, DzM: 0},
+					{Role: "S", DxM: 80, DzM: 0},
+					{Role: "C", DxM: 200, DzM: 0},
+					{Role: "C", DxM: -200, DzM: 0},
+				},
+			},
+		},
+	}
+
+	var dmgList []map[string]any
+	objs := []map[string]any{
+		{"type": "ground_model", "color": "#174DFF", "icon": "point_of_interest", "x": (20.0 - (-131.072)) / 262.144, "y": (131.072 - 10.0) / 262.144},
+		{"type": "airfield", "color": "#fa0C00", "icon": "airfield", "sx": 0.6, "sy": 0.4, "ex": 0.61, "ey": 0.41},
+		{"type": "airfield", "color": "#174DFF", "icon": "airfield", "sx": 0.3, "sy": 0.7, "ex": 0.31, "ey": 0.71},
+	}
+	bundle.Airfields = []model.AirfieldSite{
+		{ID: "af1", Team: 1, XKm: -131.072 + 0.605*262.144, ZKm: 131.072 - 0.405*262.144},
+		{ID: "af2", Team: 2, XKm: -131.072 + 0.305*262.144, ZKm: 131.072 - 0.705*262.144},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "map_min": []float64{-131072, -131072}, "map_max": []float64{131072, 131072}})
+		case "/map_obj.json":
+			_ = json.NewEncoder(w).Encode(objs)
+		case "/indicators":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "f_35a"})
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 5000})
+		case "/hudmsg":
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": dmgList})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{bundle})
+
+	// Bootstrap poll
+	_ = p.PollOnce(context.Background())
+
+	// Kill both S-300 radars as local F-35A player
+	dmgList = []map[string]any{
+		{"id": 1, "time": 900, "msg": `LocalPilot (F-35A) destroyed "S-300" (5N63S)`},
+		{"id": 2, "time": 905, "msg": `LocalPilot (F-35A) destroyed "S-300" (5N64S)`},
+	}
+	st1 := p.PollOnce(context.Background())
+	if st1.SamStatuses["s300_01"].Status != "dead" {
+		t.Fatalf("expected s300_01 dead after 2/2 radars destroyed, got %+v", st1.SamStatuses["s300_01"])
+	}
+
+	// Pantsir-S1 cover intercepts an air-launched JSOW at t=960 -> must NOT revive S-300!
+	dmgList = append(dmgList, map[string]any{
+		"id": 3, "time": 960, "msg": `Pantsir-S1 shot down weapons/us_agm_154a1_jsow/short`,
+	})
+	st2 := p.PollOnce(context.Background())
+	s := st2.SamStatuses["s300_01"]
+	if s.Status != "dead" {
+		t.Fatalf("Pantsir cover intercept must NOT revive dead S-300, got status=%q %+v", s.Status, s)
+	}
+	if !s.CoverHot {
+		t.Fatalf("expected CoverHot=true after active Pantsir intercept, got %+v", s)
+	}
+}
+
+func TestGlobalSystemExtinctionMarksAllSitesDead(t *testing.T) {
+	mkSite := func(key, lbl string, x, z float64) model.SamSite {
+		return model.SamSite{
+			Key: key, Label: lbl, System: "S-300", Team: 1, IsLong: true, XKm: x, ZKm: z,
+			Subs: []model.SubUnitOffset{{Role: "T", DxM: 0, DzM: 0}, {Role: "S", DxM: 50, DzM: 0}},
+		}
+	}
+	bundle := &model.NEMapBundle{
+		MapID: "archipelago", Label: "Archipelago", Mirror: true, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			mkSite("s1", "S-300 #01", 10, 10),
+			mkSite("s2", "S-300 #02", 30, 10),
+		},
+		Airfields: []model.AirfieldSite{
+			{ID: "af1", Team: 1, XKm: -131.072 + 0.605*262.144, ZKm: 131.072 - 0.405*262.144},
+			{ID: "af2", Team: 2, XKm: -131.072 + 0.305*262.144, ZKm: 131.072 - 0.705*262.144},
+		},
+	}
+	var dmgList []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "map_min": []float64{-131072, -131072}, "map_max": []float64{131072, 131072}})
+		case "/map_obj.json":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"type": "airfield", "color": "#fa0C00", "icon": "airfield", "sx": 0.6, "sy": 0.4, "ex": 0.61, "ey": 0.41},
+				{"type": "airfield", "color": "#174DFF", "icon": "airfield", "sx": 0.3, "sy": 0.7, "ex": 0.31, "ey": 0.71},
+			})
+		case "/indicators":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "f_35a"})
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 5000})
+		case "/hudmsg":
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": dmgList})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{bundle})
+	_ = p.PollOnce(context.Background())
+
+	// 4 unattributed teammate kills wipe all 4/4 S-300 radars across both sites.
+	dmgList = []map[string]any{
+		{"id": 10, "time": 500, "msg": `Wingman1 (F/A-18E) destroyed ussr_ai_sam_radar_5n63s`},
+		{"id": 11, "time": 600, "msg": `Wingman2 (F/A-18E) destroyed ussr_ai_sam_radar_5n64s`},
+		{"id": 12, "time": 700, "msg": `Wingman1 (F/A-18E) destroyed ussr_ai_sam_radar_5n63s`},
+		{"id": 13, "time": 800, "msg": `Wingman2 (F/A-18E) destroyed ussr_ai_sam_radar_5n64s`},
+	}
+	st := p.PollOnce(context.Background())
+	for _, key := range []string{"s1", "s2"} {
+		if st.SamStatuses[key].Status != "dead" {
+			t.Errorf("expected %s extinct->dead, got %+v", key, st.SamStatuses[key])
+		}
+	}
+	if len(st.SamSystemSummary) == 0 || st.SamSystemSummary[0].RadarsRemaining != 0 || st.SamSystemSummary[0].RadarsTotal != 4 {
+		t.Errorf("expected S-300 summary 0/4R remaining, got %+v", st.SamSystemSummary)
+	}
+}
+
+func TestSpiAttributionGuardsLocalPlayerAndAirMunitions(t *testing.T) {
+	bundle := &model.NEMapBundle{
+		MapID: "archipelago", Label: "Archipelago", Mirror: true, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			{
+				Key: "s1", Label: "S-300 #01", System: "S-300", Team: 1, IsLong: true, XKm: 20, ZKm: 10, CoverDesc: "2x Pantsir-S1", CoverCount: 2,
+				Subs: []model.SubUnitOffset{{Role: "T", DxM: 0, DzM: 0}, {Role: "S", DxM: 50, DzM: 0}},
+			},
+			{
+				Key: "s2", Label: "S-300 #02", System: "S-300", Team: 1, IsLong: true, XKm: 40, ZKm: -10, CoverDesc: "2x Pantsir-S1", CoverCount: 2,
+				Subs: []model.SubUnitOffset{{Role: "T", DxM: 0, DzM: 0}, {Role: "S", DxM: 50, DzM: 0}},
+			},
+		},
+		Airfields: []model.AirfieldSite{{ID: "af1", Team: 1, XKm: 27.5, ZKm: 24.9}},
+	}
+	var dmgList []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "map_min": []float64{-131072, -131072}, "map_max": []float64{131072, 131072}})
+		case "/map_obj.json":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"type": "ground_model", "color": "#174DFF", "icon": "point_of_interest", "x": (20.0 - (-131.072)) / 262.144, "y": (131.072 - 10.0) / 262.144},
+				{"type": "airfield", "color": "#fa0C00", "icon": "airfield", "sx": 0.6, "sy": 0.4, "ex": 0.61, "ey": 0.41},
+			})
+		case "/indicators":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "f_35a"})
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 5000})
+		case "/hudmsg":
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": dmgList})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{bundle})
+	_ = p.PollOnce(context.Background())
+
+	// Teammate in F/A-18E kills an S-300 radar AND Pantsir intercepts an AI Aster 30.
+	// Neither should pin to the F-35A player's SPI site s1!
+	dmgList = []map[string]any{
+		{"id": 1, "time": 1000, "msg": `Teammate (F/A-18E) destroyed "S-300" (5N63S)`},
+		{"id": 2, "time": 1005, "msg": `Pantsir-S1 shot down 380mm_aster_30`},
+	}
+	st := p.PollOnce(context.Background())
+	if st.SamStatuses["s1"].RadarsKilled != 0 {
+		t.Errorf("teammate F/A-18E kill must NOT pin to F-35A player SPI site s1, got %+v", st.SamStatuses["s1"])
+	}
+	if st.SamStatuses["s1"].CoverHot || st.SamStatuses["s1"].Intercepts != 0 {
+		t.Errorf("AI Aster 30 intercept must NOT credit player SPI site s1, got %+v", st.SamStatuses["s1"])
+	}
+}
+
+func TestInferTeamFromCraftKillstreakNeutral(t *testing.T) {
+	for _, c := range []string{"f_2a_killstreak", "mig_29smt_9_19_killstreak"} {
+		if got := InferTeamFromCraft(c); got != 0 {
+			t.Errorf("InferTeamFromCraft(%q) = %d, want 0 (neutral)", c, got)
+		}
+	}
+	if got := InferTeamFromCraft("su_30mkm"); got != 1 {
+		t.Errorf("InferTeamFromCraft(\"su_30mkm\") = %d, want 1 (REDFOR)", got)
+	}
+}
+
+func TestSpiLaunchHistoryPinsCorrectSiteAfterSpiMoved(t *testing.T) {
+	now := time.Now()
+	bundle := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: false, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			{Key: "s300_05", Label: "S-300 #05", System: "S-300", Team: 1, IsLong: true, XKm: -39.5, ZKm: -10.5},
+			{Key: "s300_02", Label: "S-300 #02", System: "S-300", Team: 1, IsLong: true, XKm: 20.1, ZKm: -25.4},
+		},
+	}
+	spec, _ := matchSamSystem("S-300")
+	// Player launched at S-300 #05 from 54 km away 66s ago, then moved SPI to S-300 #02 11s ago.
+	history := []spiDwellRecord{
+		{targetKey: "s300_05", targetKind: "sam", distKm: 54.0, firstSeen: now.Add(-72 * time.Second), lastSeen: now.Add(-64 * time.Second)},
+		{targetKey: "s300_02", targetKind: "sam", distKm: 52.0, firstSeen: now.Add(-14 * time.Second), lastSeen: now.Add(-11 * time.Second)},
+	}
+	key, lbl, conf, ok := matchSpiHistoryForStandoffKill(history, bundle, 1, spec, false, now)
+	if !ok || key != "s300_05" || lbl != "S-300 #05" || conf != "high" {
+		t.Fatalf("expected kill pinned to s300_05 (launch TOF match), got ok=%v key=%q lbl=%q conf=%q", ok, key, lbl, conf)
+	}
+}
+
+func TestSpiLaunchHistoryAmbiguousStaysUnpinned(t *testing.T) {
+	now := time.Now()
+	bundle := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: false, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			{Key: "s300_01", Label: "S-300 #01", System: "S-300", Team: 1, IsLong: true, XKm: -5.1, ZKm: -26.5},
+			{Key: "s300_02", Label: "S-300 #02", System: "S-300", Team: 1, IsLong: true, XKm: 20.1, ZKm: -25.4},
+		},
+	}
+	spec, _ := matchSamSystem("S-300")
+	// Player dropped yellow target boxes on both #01 and #02 5s apart from ~50 km away.
+	history := []spiDwellRecord{
+		{targetKey: "s300_01", targetKind: "sam", distKm: 50.0, firstSeen: now.Add(-70 * time.Second), lastSeen: now.Add(-65 * time.Second)},
+		{targetKey: "s300_02", targetKind: "sam", distKm: 50.0, firstSeen: now.Add(-65 * time.Second), lastSeen: now.Add(-60 * time.Second)},
+	}
+	if key, lbl, conf, ok := matchSpiHistoryForStandoffKill(history, bundle, 1, spec, false, now); ok {
+		t.Fatalf("expected ambiguous overlapping dwell to stay unpinned, got key=%q lbl=%q conf=%q", key, lbl, conf)
+	}
+}
+
+func TestMapChangeAndClockResetBetweenSameSpanMaps(t *testing.T) {
+	archMir := &model.NEMapBundle{
+		MapID: "archipelago", Label: "Archipelago", Mirror: true, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			{Key: "a_s1", Label: "S-300 #01", System: "S-300", Team: 1, IsLong: true, XKm: 20, ZKm: 10, Subs: []model.SubUnitOffset{{Role: "T"}}},
+		},
+		Airfields: []model.AirfieldSite{
+			{ID: "a_af1", Team: 1, XKm: 40, ZKm: 40},
+			{ID: "a_af2", Team: 2, XKm: -40, ZKm: -40},
+		},
+	}
+	niStd := &model.NEMapBundle{
+		MapID: "northern_islands", Label: "Northern Islands", Mirror: false, MinKm: -131.072, SpanKm: 262.144,
+		SAMs: []model.SamSite{
+			{Key: "n_s1", Label: "S-300 #01", System: "S-300", Team: 1, IsLong: true, XKm: -5, ZKm: -26, Subs: []model.SubUnitOffset{{Role: "T"}}},
+		},
+		Airfields: []model.AirfieldSite{
+			{ID: "n_af1", Team: 1, XKm: 15, ZKm: -80},
+			{ID: "n_af2", Team: 2, XKm: 30, ZKm: 53},
+		},
+	}
+
+	phase := 1
+	var dmgList []map[string]any
+	toNormX := func(x float64) float64 { return (x - (-131.072)) / 262.144 }
+	toNormY := func(z float64) float64 { return (131.072 - z) / 262.144 }
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/map_info.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "map_min": []float64{-131072, -131072}, "map_max": []float64{131072, 131072}})
+		case "/indicators":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "type": "f_35a"})
+		case "/state":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "H, m": 5000})
+		case "/map_obj.json":
+			if phase == 1 {
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"type": "airfield", "color": "#fa0C00", "icon": "airfield", "sx": toNormX(40), "sy": toNormY(40), "ex": toNormX(41), "ey": toNormY(40)},
+					{"type": "airfield", "color": "#174DFF", "icon": "airfield", "sx": toNormX(-40), "sy": toNormY(-40), "ex": toNormX(-39), "ey": toNormY(-40)},
+				})
+			} else {
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"type": "airfield", "color": "#fa0C00", "icon": "airfield", "sx": toNormX(15), "sy": toNormY(-80), "ex": toNormX(16), "ey": toNormY(-80)},
+					{"type": "airfield", "color": "#174DFF", "icon": "airfield", "sx": toNormX(30), "sy": toNormY(53), "ex": toNormX(31), "ey": toNormY(53)},
+				})
+			}
+		case "/hudmsg":
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "damage": dmgList})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := NewPoller(srv.URL)
+	p.Matcher = NewNEBundleMatcher([]*model.NEMapBundle{archMir, niStd})
+
+	// Phase 1: Archipelago @ 5370s with an S-300 kill.
+	dmgList = []map[string]any{{"id": 2100, "time": 5370, "msg": `Wingman (F-35A) destroyed "S-300" radar`}}
+	st1 := p.PollOnce(context.Background())
+	if st1.DetectedID != "archipelago" || st1.HudClockSec != 5370 {
+		t.Fatalf("Phase 1 expected archipelago @ 5370s, got map=%q clk=%d", st1.DetectedID, st1.HudClockSec)
+	}
+
+	// Phase 2: Northern Islands (same 262 km span, HIGHER dmgID=3521, earlier clock=900s).
+	phase = 2
+	dmgList = []map[string]any{{"id": 3521, "time": 900, "msg": `"S-300" launcher shot down Buddy (F-16C)`}}
+	st2 := p.PollOnce(context.Background())
+	if st2.DetectedID != "northern_islands" {
+		t.Fatalf("Phase 2 expected northern_islands, got %q", st2.DetectedID)
+	}
+	if st2.HudClockSec != 900 {
+		t.Fatalf("Phase 2 expected hudClockSec reset to 900, got %d", st2.HudClockSec)
+	}
+	if len(st2.SamSystemSummary) > 0 && st2.SamSystemSummary[0].RadarsKilled != 0 {
+		t.Fatalf("Phase 2 should have cleared old Archipelago S-300 kills, got %+v", st2.SamSystemSummary)
+	}
+}
+
+func TestComputeLiveSPISnapsToAirfieldAA(t *testing.T) {
+	bundle := &model.NEMapBundle{
+		MapID:  "city",
+		MinKm:  -65.536,
+		SpanKm: 131.072,
+		Airfields: []model.AirfieldSite{
+			{
+				ID:     "t1_airfield_01",
+				Label:  "T1 Forward AF #01",
+				Team:   1,
+				XKm:    -27.741,
+				ZKm:    25.394,
+				Grid:   "C3",
+				Keypad: 4,
+				AADesc: "2x HQ-11, 2x Pantsir-S1, 2x 2S6 Tunguska",
+				Subs: []model.SubUnitOffset{
+					{DxM: -495.0, DzM: 1046.0, Role: "A", Name: "HQ-11", RangeKm: 30},
+					{DxM: 192.0, DzM: 320.0, Role: "A", Name: "Pantsir-S1", RangeKm: 23},
+				},
+			},
+		},
+	}
+
+	// Place SPI 12 m East of the first HQ-11 unit on enemy T1 Forward AF #01 (player is Team 2 BLUFOR)
+	hqX := -27.741 - 0.495 + 0.012
+	hqZ := 25.394 + 1.046
+	spi := ComputeLiveSPI(bundle, 2, hqX, hqZ, -65.536, 131.072)
+	if spi == nil {
+		t.Fatalf("expected non-nil SPI")
+	}
+	if spi.TargetKey != "af:t1_airfield_01" || spi.TargetKind != "airfield" {
+		t.Fatalf("expected airfield target af:t1_airfield_01, got key=%q kind=%q", spi.TargetKey, spi.TargetKind)
+	}
+	if spi.SubRole != "A" || spi.SubLabel != "HQ-11" {
+		t.Fatalf("expected SubRole=A SubLabel=HQ-11, got role=%q label=%q", spi.SubRole, spi.SubLabel)
+	}
+	if spi.DistM < 10 || spi.DistM > 14 || spi.Quality != "dead_on" {
+		t.Fatalf("expected ~12m dead_on SPI to HQ-11, got distM=%.1f quality=%q", spi.DistM, spi.Quality)
 	}
 }

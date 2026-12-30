@@ -9,6 +9,8 @@ import { MatchLibrary } from './components/MatchLibrary';
 import { TrendsDashboard } from './components/TrendsDashboard';
 import { LiveView } from './components/LiveView';
 import { McpSetupModal } from './components/McpSetupModal';
+import { AiCopilotPanel } from './components/AiCopilotPanel';
+import { UpdateModal } from './components/UpdateModal';
 
 export const App: React.FC = () => {
   const init = useTacStore((s) => s.init);
@@ -22,7 +24,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className="h-screen w-screen flex flex-col overflow-hidden"
+      className="h-[100dvh] w-screen flex flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
     >
       <TopBar />
@@ -41,6 +43,8 @@ export const App: React.FC = () => {
       </main>
 
       <McpSetupModal />
+      <AiCopilotPanel />
+      <UpdateModal />
 
       {/* Live Toast Notifications (e.g. replay_indexed) */}
       {toasts.length > 0 && (

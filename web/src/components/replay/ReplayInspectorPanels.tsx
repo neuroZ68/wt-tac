@@ -27,6 +27,7 @@ import {
 import { MUNITION_CLASS_META } from '../../utils/ballistics';
 import { formatCraftName } from '../../utils/mapRender';
 import { formatClock, formatGridKeypad, sampleTrackAtTime } from '../../utils/tactical';
+import { InfoTip } from '../ui/InfoTip';
 
 interface UnitInspectorProps {
   match: DecodedMatch;
@@ -114,11 +115,17 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
 
   if (!selectedEntity) {
     return (
-      <div className="p-4 rounded-lg border text-center space-y-2 text-[11px]" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
-        <Radar className="w-7 h-7 mx-auto text-cyan-400 opacity-75" />
-        <div className="font-bold text-slate-200">Click Any Unit on the 2D or 3D Map</div>
-        <div>
-          Inspect any <b>Aircraft</b>, <b>SAM Site</b>, <b>Coastal ASM</b>, <b>Ship</b>, <b>Base</b>, <b>Airfield</b>, <b>Death Marker</b>, or <b>Nuke Burst</b> to view live telemetry, weapon breakdown, pad blueprint, and match kill history.
+      <div
+        className="p-5 rounded-lg border flex flex-col items-center justify-center gap-1.5 text-[11px]"
+        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+      >
+        <Radar className="w-6 h-6 text-cyan-400 opacity-75" />
+        <div className="flex items-center gap-1 font-bold" style={{ color: 'var(--text)' }}>
+          <span>Select a Unit</span>
+          <InfoTip
+            title="Unit Inspector"
+            content="Click any aircraft, SAM, ship, base, airfield, missile arc, death marker, or nuke burst on the 2D/3D map for live telemetry, pad blueprint, weapon breakdown & kill log."
+          />
         </div>
       </div>
     );
@@ -186,17 +193,17 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
 
           {/* Live Aircraft HUD Readout */}
           <div className="grid grid-cols-3 gap-1 font-mono-tac text-[10px]">
-            <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-              <div className="text-[9px] text-slate-400">ALT</div>
-              <div className="font-bold text-sky-300">{liveSample ? `${Math.round(liveSample.y)}m` : 'OFF'}</div>
+            <div className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+              <div className="text-[9px]" style={{ color: 'var(--muted)' }}>ALT</div>
+              <div className="font-bold text-sky-400">{liveSample ? `${Math.round(liveSample.y)}m` : 'OFF'}</div>
             </div>
-            <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-              <div className="text-[9px] text-slate-400">SPD / M</div>
-              <div className="font-bold text-emerald-300">{liveSample ? `${Math.round(liveSample.spd)} · M${mach}` : 'OFF'}</div>
+            <div className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+              <div className="text-[9px]" style={{ color: 'var(--muted)' }}>SPD / M</div>
+              <div className="font-bold text-emerald-400">{liveSample ? `${Math.round(liveSample.spd)} · M${mach}` : 'OFF'}</div>
             </div>
-            <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-              <div className="text-[9px] text-slate-400">HDG / GRID</div>
-              <div className="font-bold text-amber-300">
+            <div className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+              <div className="text-[9px]" style={{ color: 'var(--muted)' }}>HDG / GRID</div>
+              <div className="font-bold text-amber-400">
                 {liveSample ? `${String(Math.round(liveSample.headingDeg)).padStart(3, '0')}°${grid ? ` ${grid}` : ''}` : '---'}
               </div>
             </div>
@@ -259,11 +266,11 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         {/* Combat Scorecard */}
         <div className="p-2.5 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="grid grid-cols-5 gap-1 text-center font-mono-tac text-[10px]">
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">AIR</div><div className="font-bold text-emerald-300">{dossier.player.airKills}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">GND</div><div className="font-bold text-amber-300">{dossier.player.groundKills}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">SAM</div><div className="font-bold text-orange-400">{dossier.player.samKills}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">NUKE</div><div className="font-bold text-yellow-300">{dossier.nukeCount}</div></div>
-            <div className="p-1 rounded bg-[#060f1d]"><div className="text-[8px] text-slate-400">DTH</div><div className="font-bold text-rose-400">{dossier.player.deaths}</div></div>
+            <div className="p-1 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}><div className="text-[8px]" style={{ color: 'var(--muted)' }}>AIR</div><div className="font-bold text-emerald-400">{dossier.player.airKills}</div></div>
+            <div className="p-1 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}><div className="text-[8px]" style={{ color: 'var(--muted)' }}>GND</div><div className="font-bold text-amber-400">{dossier.player.groundKills}</div></div>
+            <div className="p-1 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}><div className="text-[8px]" style={{ color: 'var(--muted)' }}>SAM</div><div className="font-bold text-orange-400">{dossier.player.samKills}</div></div>
+            <div className="p-1 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}><div className="text-[8px]" style={{ color: 'var(--muted)' }}>NUKE</div><div className="font-bold text-yellow-400">{dossier.nukeCount}</div></div>
+            <div className="p-1 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}><div className="text-[8px]" style={{ color: 'var(--muted)' }}>DTH</div><div className="font-bold text-rose-400">{dossier.player.deaths}</div></div>
           </div>
           <div className="text-[11px] text-slate-300 leading-snug">{dossier.strategySummary}</div>
           {dossier.weaponKills.length > 0 && (
@@ -347,8 +354,8 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
               </div>
             )}
           </div>
-          <div className="text-[11px] p-2 rounded bg-[#060f1d] border border-slate-800">
-            <b className="text-fuchsia-300">SHORAD Escort:</b> {sam.cov}
+          <div className="text-[11px] p-2 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+            <b className="text-fuchsia-400">SHORAD:</b> {sam.cov}
           </div>
           <SamPadBlueprintMini sam={sam} />
         </div>
@@ -357,10 +364,10 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         <div className="p-2.5 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1">
             <Skull className="w-3.5 h-3.5" />
-            <span>Your Deaths Near This Site ({audit.focusDeathsHere.length})</span>
+            <span>Your Deaths ({audit.focusDeathsHere.length})</span>
           </div>
           {audit.focusDeathsHere.length === 0 ? (
-            <div className="text-[10px] text-slate-400">No focus player SAM/SHORAD deaths recorded inside this site's envelope.</div>
+            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>None recorded.</div>
           ) : (
             audit.focusDeathsHere.map((d) => (
               <button
@@ -373,7 +380,7 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
                   <span>{d.killerLabel} ({d.weaponLabel})</span>
                   <span className="font-mono-tac text-[10px]">{d.timeFmt}</span>
                 </div>
-                <div className="text-[10px] text-amber-300">Alt {Math.round(d.altM)}m · Click to replay last 12s</div>
+                <div className="text-[10px] text-amber-300">Alt {Math.round(d.altM)}m · Replay 12s</div>
               </button>
             ))
           )}
@@ -382,11 +389,11 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         {/* Match kills by this SAM class */}
         <div className="p-2.5 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="text-[10px] font-bold uppercase tracking-wider text-orange-300">
-            {sam.sys} / Escort Kills This Match ({audit.systemKills.length})
+            {sam.sys} Kills ({audit.systemKills.length})
           </div>
           <div className="space-y-1 max-h-44 overflow-y-auto">
             {audit.systemKills.length === 0 ? (
-              <div className="text-[10px] text-slate-400">No air kills logged by this SAM system family.</div>
+              <div className="text-[10px]" style={{ color: 'var(--muted)' }}>None logged.</div>
             ) : (
               audit.systemKills.map((k) => (
                 <button
@@ -426,18 +433,18 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
           </span>
         </div>
         {d.nearestSam && (
-          <div className="text-[11px] p-2 rounded bg-[#060f1d] border border-slate-800">
-            Nearest Enemy SAM: <b className="text-orange-300">{d.nearestSam.sam.lbl}</b> ({d.nearestSam.distKm.toFixed(1)} km)
+          <div className="text-[11px] p-2 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+            Near <b className="text-orange-400">{d.nearestSam.sam.lbl}</b> ({d.nearestSam.distKm.toFixed(1)} km)
           </div>
         )}
-        {d.aiCause && <div className="text-[11px] text-slate-200"><b className="text-amber-300">Cause:</b> {d.aiCause}</div>}
-        {d.aiFix && <div className="text-[11px] text-emerald-300"><b>Fix:</b> {d.aiFix}</div>}
+        {d.aiCause && <div className="text-[11px]"><b className="text-amber-400">Cause:</b> {d.aiCause}</div>}
+        {d.aiFix && <div className="text-[11px] text-emerald-400"><b>Fix:</b> {d.aiFix}</div>}
         <button
           onClick={() => onWatchLast12s(d.timeSec, d.x, d.z, match.review?.playerId)}
           className="w-full py-2 rounded-md font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer bg-rose-500/20 border border-rose-400/50 text-rose-200 hover:brightness-115"
         >
           <Play className="w-3.5 h-3.5" />
-          <span>Watch Last 12s (Slow-Mo 3×)</span>
+          <span>Replay Last 12s</span>
         </button>
       </div>
     );
@@ -493,20 +500,20 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
         </div>
 
         <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-tac">
-          <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-            <div className="text-[9px] text-slate-400">LAUNCH</div>
-            <div className="font-bold text-cyan-300">{formatClock(m.launchSec)}</div>
-            <div className="text-[9px] text-slate-400">{Math.round(pStart?.y ?? 0)}m</div>
+          <div className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+            <div className="text-[9px]" style={{ color: 'var(--muted)' }}>LAUNCH</div>
+            <div className="font-bold text-cyan-400">{formatClock(m.launchSec)}</div>
+            <div className="text-[9px]" style={{ color: 'var(--muted)' }}>{Math.round(pStart?.y ?? 0)}m</div>
           </div>
-          <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-            <div className="text-[9px] text-slate-400">APEX LOFT</div>
-            <div className="font-bold text-amber-300">{Math.round(m.maxAltM)}m</div>
-            <div className="text-[9px] text-slate-400">~M{avgMach.toFixed(1)} avg</div>
+          <div className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+            <div className="text-[9px]" style={{ color: 'var(--muted)' }}>APEX LOFT</div>
+            <div className="font-bold text-amber-400">{Math.round(m.maxAltM)}m</div>
+            <div className="text-[9px]" style={{ color: 'var(--muted)' }}>~M{avgMach.toFixed(1)} avg</div>
           </div>
-          <div className="p-1.5 rounded bg-[#060f1d] border border-slate-800">
-            <div className="text-[9px] text-slate-400">IMPACT</div>
-            <div className="font-bold text-rose-300">{formatClock(m.impactSec)}</div>
-            <div className="text-[9px] text-slate-400">{Math.round(pEnd?.y ?? 0)}m</div>
+          <div className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
+            <div className="text-[9px]" style={{ color: 'var(--muted)' }}>IMPACT</div>
+            <div className="font-bold text-rose-400">{formatClock(m.impactSec)}</div>
+            <div className="text-[9px]" style={{ color: 'var(--muted)' }}>{Math.round(pEnd?.y ?? 0)}m</div>
           </div>
         </div>
 
@@ -597,9 +604,9 @@ export const UnitInspectorPanel: React.FC<UnitInspectorProps> = ({
           </div>
         )}
       </div>
-      <div className="space-y-1 text-[11px] text-slate-300">
+      <div className="space-y-1 text-[11px]">
         {info.details.map((line, i) => (
-          <div key={i} className="p-1.5 rounded bg-[#060f1d] border border-slate-800">{line}</div>
+          <div key={i} className="p-1.5 rounded border" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>{line}</div>
         ))}
       </div>
     </div>
@@ -640,7 +647,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
         <div className="flex items-center justify-between">
           <span className="font-bold uppercase tracking-wider text-[10px] text-rose-400 flex items-center gap-1.5">
             <ShieldAlert className="w-3.5 h-3.5" />
-            Death Cause Breakdown ({autopsy.totalDeaths})
+            Death Causes ({autopsy.totalDeaths})
           </span>
           <span className="font-mono-tac text-[10px] text-amber-300">
             Avg Alt {Math.round(autopsy.avgDeathAltM)}m
@@ -664,7 +671,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
       {/* Exact AA / Player Killer Leaderboard */}
       <div className="p-3 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
         <div className="font-bold uppercase tracking-wider text-[10px] text-orange-300">
-          What Killed You (AA / Weapon Matrix)
+          Top Killers
         </div>
         {autopsy.byKiller.map((row) => (
           <button
@@ -691,7 +698,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
       {/* Chronological Death Cards with 1-Click Watch Last 12s */}
       <div className="space-y-1.5">
         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-          Every Death — Replay Final 12 Seconds
+          Death Timeline
         </div>
         {autopsy.deaths.map((d) => (
           <div
@@ -728,7 +735,7 @@ export const DeathAutopsyPanel: React.FC<DeathAutopsyPanelProps> = ({
               className="w-full py-1 rounded border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer bg-rose-500/15 border-rose-500/40 text-rose-200 hover:brightness-115"
             >
               <Play className="w-3 h-3" />
-              <span>Watch Last 12s ({formatClock(Math.max(0, d.timeSec - 12))} → {d.timeFmt})</span>
+              <span>Replay 12s ({formatClock(Math.max(0, d.timeSec - 12))} → {d.timeFmt})</span>
             </button>
           </div>
         ))}
@@ -804,7 +811,12 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
           }}
         >
           <Trophy className="w-3 h-3" />
-          <span>Top Score Rackers</span>
+          <span>Leaders</span>
+          <InfoTip
+            title="Top Score Rackers"
+            content="Ranks top-scoring pilots, classifies playstyle & farming zones, and lets you Compare tracks against yours."
+            iconSize={11}
+          />
         </button>
         <button
           onClick={() => setSubMode('roster')}
@@ -815,7 +827,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
           }}
         >
           <Flame className="w-3 h-3" />
-          <span>Full Roster ({sortedRoster.length})</span>
+          <span>Roster ({sortedRoster.length})</span>
         </button>
       </div>
 
@@ -823,7 +835,7 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
         <>
           <div className="grid grid-cols-3 gap-1 text-[10px] font-mono-tac">
             {([
-              { id: 'all', l: 'All Leaders' },
+              { id: 'all', l: 'All' },
               { id: 'friendly', l: 'Friendly' },
               { id: 'enemy', l: 'Enemy' },
             ] as const).map((f) => (
@@ -891,12 +903,12 @@ export const ScoreRackersPanel: React.FC<ScoreRackersPanelProps> = ({
 
                   {/* Score Source Pills */}
                   <div className="flex flex-wrap gap-1 font-mono-tac text-[9px]">
-                    <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-emerald-300">{r.player.airKills}A</span>
-                    <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-amber-300">{r.player.groundKills}G</span>
-                    {r.player.samKills > 0 && <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-orange-400">{r.player.samKills} SAM</span>}
-                    {r.player.navalKills > 0 && <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-sky-300">{r.player.navalKills} Ship</span>}
-                    {r.nukeCount > 0 && <span className="px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-300 font-bold">{r.nukeCount}☢ ({r.nukeKills}k)</span>}
-                    <span className="px-1.5 py-0.5 rounded bg-[#060f1d] text-rose-400">{r.player.deaths}D</span>
+                    <span className="px-1.5 py-0.5 rounded border text-emerald-400" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>{r.player.airKills}A</span>
+                    <span className="px-1.5 py-0.5 rounded border text-amber-400" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>{r.player.groundKills}G</span>
+                    {r.player.samKills > 0 && <span className="px-1.5 py-0.5 rounded border text-orange-400" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>{r.player.samKills} SAM</span>}
+                    {r.player.navalKills > 0 && <span className="px-1.5 py-0.5 rounded border text-sky-400" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>{r.player.navalKills} Ship</span>}
+                    {r.nukeCount > 0 && <span className="px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-400 font-bold">{r.nukeCount}☢ ({r.nukeKills}k)</span>}
+                    <span className="px-1.5 py-0.5 rounded border text-rose-400" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>{r.player.deaths}D</span>
                   </div>
 
                   {/* What They're Doing */}

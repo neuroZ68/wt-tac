@@ -1,4 +1,4 @@
-import type { AircraftProfile, SamSite } from '../types';
+import type { AircraftProfile, NEMapBundle, SamSite, SubUnitOffset } from '../types';
 
 export interface OrdnanceSplashProfile {
   id: string;
@@ -71,6 +71,26 @@ export const ORDNANCE_SPLASH_PROFILES: OrdnanceSplashProfile[] = [
     damageM: 62,
     note: 'Heavy blast — can multi-kill adjacent units',
     tags: ['gbu-31', 'gbu_31', 'kab-1500', 'fab-1500', 'fab_1500', 'umpk', 'su_30', 'su_34', 'f_15', 'f_35'],
+  },
+  {
+    id: 'kh69_cluster',
+    name: 'Kh-69 Cluster',
+    shortName: 'Kh-69C',
+    kind: 'standoff_cruise',
+    lethalM: 50,
+    damageM: 72,
+    note: 'Stealth cruise missile cluster — best vs SAMP/T radars',
+    tags: ['kh-69', 'kh_69', 'kh69', 'su_30', 'su_34', 'su_35', 'su_57'],
+  },
+  {
+    id: 'kh69_he',
+    name: 'Kh-69 (HE)',
+    shortName: 'Kh-69',
+    kind: 'standoff_cruise',
+    lethalM: 24,
+    damageM: 40,
+    note: 'Stealth standoff HE cruise missile (~98 km)',
+    tags: ['kh-69', 'kh_69', 'kh69', 'su_30', 'su_34', 'su_35', 'su_57'],
   },
   {
     id: 'agm_he',
@@ -193,10 +213,234 @@ export function recommendOrdnanceForCraft(
   };
 }
 
+export interface GuidedTarget {
+  key: string;
+  lbl: string;
+  kind: 'sam' | 'aew' | 'base' | 'airfield';
+  subKind: string;
+  team: number;
+  x: number;
+  z: number;
+  y?: number;
+  g: string;
+  kp: number;
+  aa?: string;
+  sam?: SamSite;
+  subs?: SubUnitOffset[];
+  runway?: [number, number][];
+}
+
+/**
+ * Resolves any stationary target key (SAM, AEW radar, Base/Depot/TBM/Coastal ASM, or non-carrier Airfield)
+ * into a unified GuidedTarget for Precision POI Guidance Mode.
+ */
+export function resolveGuidedTarget(
+  bundle: NEMapBundle | null | undefined,
+  targetKey: string,
+): GuidedTarget | null {
+  if (!bundle || !targetKey) return null;
+
+  const sam = bundle.sams?.find((s) => s.key === targetKey);
+  if (sam) {
+    return {
+      key: sam.key,
+      lbl: sam.lbl,
+      kind: 'sam',
+      subKind: sam.sys,
+      team: sam.team,
+      x: sam.x,
+      z: sam.z,
+      y: sam.y,
+      g: sam.g,
+      kp: sam.kp,
+      aa: sam.cov,
+      sam,
+    };
+  }
+
+  const aew = bundle.aews?.find((a) => a.key === targetKey);
+  if (aew) {
+    return {
+      key: aew.key,
+      lbl: aew.lbl,
+      kind: 'aew',
+      subKind: 'AEW Radar',
+      team: aew.team,
+      x: aew.x,
+      z: aew.z,
+      y: aew.y,
+      g: aew.g,
+      kp: aew.kp,
+    };
+  }
+
+  const base = bundle.bases?.find((b) => b.key === targetKey);
+  if (base) {
+    return {
+      key: base.key,
+      lbl: base.lbl,
+      kind: 'base',
+      subKind: base.kind || 'Base',
+      team: base.team,
+      x: base.x,
+      z: base.z,
+      y: base.y,
+      g: base.g,
+      kp: base.kp,
+      aa: base.aa,
+      subs: base.subs,
+    };
+  }
+
+  const rawAfId = targetKey.startsWith('af:') ? targetKey.slice(3) : targetKey;
+  const af = bundle.airfields?.find((a) => !a.car && (a.id === targetKey || a.id === rawAfId));
+  if (af) {
+    return {
+      key: `af:${af.id}`,
+      lbl: af.lbl,
+      kind: 'airfield',
+      subKind: 'Airfield',
+      team: af.team,
+      x: af.x,
+      z: af.z,
+      g: af.g,
+      kp: af.kp,
+      aa: af.aa,
+      subs: af.subs,
+      runway: af.runway,
+    };
+  }
+
+  return null;
+}
+
+function shortLabelForBaseKind(kind: string): string {
+  const low = kind.toLowerCase();
+  if (low.includes('tbm')) return 'TBM';
+  if (low.includes('coastal') || low.includes('asm')) return 'ASM';
+  if (low.includes('ammo')) return 'AMMO';
+  if (low.includes('fuel')) return 'FUEL';
+  if (low.includes('assembly')) return 'ASSY';
+  if (low.includes('strong')) return 'STRG';
+  return 'BASE';
+}
+
+export function abbreviateSpAA(name?: string): string {
+  const n = (name || '').toLowerCase();
+  if (n.includes('hq-11') || n.includes('hq_11')) return 'HQ11';
+  if (n.includes('spyder')) return 'SPYDR';
+  if (n.includes('pantsir') || n.includes('pantsyr')) return 'PNTSR';
+  if (n.includes('crotale') || n.includes('ito')) return 'CRTL';
+  if (n.includes('2s6') || n.includes('tunguska')) return '2S6';
+  if (n.includes('flarakrad')) return 'FLARK';
+  if (n.includes('adats')) return 'ADATS';
+  return (name || 'AA').replace(/[^A-Za-z0-9]/g, '').slice(0, 5).toUpperCase() || 'AA';
+}
+
+export function buildPoiSubTargetsForTarget(target: GuidedTarget): PoiSubTarget[] {
+  if (target.kind === 'sam' && target.sam) {
+    return buildPoiSubTargets(target.sam);
+  }
+  if (target.kind === 'aew') {
+    return [
+      {
+        id: `${target.key}:aew:0`,
+        index: 0,
+        role: 'S',
+        label: 'AEW Radar Array',
+        shortLabel: 'AEW',
+        isRadar: true,
+        xKm: target.x,
+        zKm: target.z,
+        dxM: 0,
+        dzM: 0,
+      },
+    ];
+  }
+  if (target.kind === 'airfield') {
+    const out: PoiSubTarget[] = [];
+    const aaSubs = target.subs ?? [];
+    const perTypeIdx = new Map<string, number>();
+    aaSubs.forEach((u, i) => {
+      const abbr = abbreviateSpAA(u.name);
+      const n = (perTypeIdx.get(abbr) ?? 0) + 1;
+      perTypeIdx.set(abbr, n);
+      const rng = u.rangeKm ?? 0;
+      const unitLabel = u.name || 'Airfield AA';
+      out.push({
+        id: `${target.key}:A:${i}`,
+        index: out.length,
+        role: 'A',
+        label: `AA ${i + 1} · ${unitLabel}${rng > 0 ? ` (${Math.round(rng)}k)` : ''}`,
+        shortLabel: `${abbr} #${n}`,
+        isRadar: rng >= 20,
+        xKm: target.x + u.dxM / 1000,
+        zKm: target.z + u.dzM / 1000,
+        dxM: u.dxM,
+        dzM: u.dzM,
+        rangeKm: rng,
+        unitName: unitLabel,
+      });
+    });
+    out.push({
+      id: `${target.key}:rwy:0`,
+      index: out.length,
+      role: 'PAD',
+      label: 'Runway Center',
+      shortLabel: 'RWY',
+      isRadar: false,
+      xKm: target.x,
+      zKm: target.z,
+      dxM: 0,
+      dzM: 0,
+    });
+    return out;
+  }
+
+  const out: PoiSubTarget[] = [
+    {
+      id: `${target.key}:base:0`,
+      index: 0,
+      role: 'PAD',
+      label: `${target.subKind} Center`,
+      shortLabel: shortLabelForBaseKind(target.subKind),
+      isRadar: false,
+      xKm: target.x,
+      zKm: target.z,
+      dxM: 0,
+      dzM: 0,
+    },
+  ];
+  const baseSubs = target.subs ?? [];
+  const perTypeIdx = new Map<string, number>();
+  baseSubs.forEach((u, i) => {
+    const abbr = abbreviateSpAA(u.name);
+    const n = (perTypeIdx.get(abbr) ?? 0) + 1;
+    perTypeIdx.set(abbr, n);
+    const rng = u.rangeKm ?? 0;
+    const unitLabel = u.name || 'Base SPAA';
+    out.push({
+      id: `${target.key}:A:${i}`,
+      index: out.length,
+      role: 'A',
+      label: `AA ${i + 1} · ${unitLabel}${rng > 0 ? ` (${Math.round(rng)}k)` : ''}`,
+      shortLabel: `${abbr} #${n}`,
+      isRadar: rng >= 20,
+      xKm: target.x + u.dxM / 1000,
+      zKm: target.z + u.dzM / 1000,
+      dxM: u.dxM,
+      dzM: u.dzM,
+      rangeKm: rng,
+      unitName: unitLabel,
+    });
+  });
+  return out;
+}
+
 export interface PoiSubTarget {
   id: string;
   index: number;
-  role: 'T' | 'S' | 'L' | 'C' | 'PAD';
+  role: 'T' | 'S' | 'L' | 'C' | 'A' | 'PAD';
   label: string;
   shortLabel: string;
   isRadar: boolean;
@@ -204,6 +448,8 @@ export interface PoiSubTarget {
   zKm: number;
   dxM: number;
   dzM: number;
+  rangeKm?: number;
+  unitName?: string;
 }
 
 /**

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Crosshair, RefreshCw, Skull, Trophy } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
+import { InfoTip } from './ui/InfoTip';
 
 const DEATH_COLORS: Record<string, string> = {
   SHORAD: '#ef4444',
@@ -72,14 +73,17 @@ export const TrendsDashboard: React.FC = () => {
     <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-extrabold tracking-wide flex items-center gap-2">
-            <BarChart3 className="w-5 h-5" style={{ color: 'var(--accent)' }} />
-            <span>Multi-Match Performance &amp; Lethality Trends</span>
-          </h1>
-          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            Aggregated across decoded <code className="font-mono-tac">.wrpl</code> matches · Click any bar to inspect match in Replay Studio
-          </p>
+        <div className="flex items-center gap-2">
+          <BarChart3 className="w-5 h-5" style={{ color: 'var(--accent)' }} />
+          <h1 className="text-lg font-extrabold tracking-wide">Trends</h1>
+          <InfoTip
+            title="Performance Trends"
+            content={
+              <>
+                Aggregated across decoded <code className="font-mono-tac">.wrpl</code> matches. Click any SPM bar to inspect that match in Replay Studio.
+              </>
+            }
+          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -89,8 +93,8 @@ export const TrendsDashboard: React.FC = () => {
           >
             {(
               [
-                { id: 'all', label: 'All Modes' },
-                { id: 'nuclear_escalation', label: 'Nuclear Escalation' },
+                { id: 'all', label: 'All' },
+                { id: 'nuclear_escalation', label: 'Nuclear Esc' },
                 { id: 'air_rb', label: 'Air RB' },
               ] as const
             ).map((m) => (
@@ -126,7 +130,7 @@ export const TrendsDashboard: React.FC = () => {
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
           <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-            Decoded Matches
+            Matches
           </div>
           <div className="text-2xl font-extrabold font-mono-tac mt-1">
             {trends?.matchCount ?? 0}
@@ -152,7 +156,7 @@ export const TrendsDashboard: React.FC = () => {
             <Crosshair className="w-3.5 h-3.5 text-cyan-400" />
             Total Kills
           </div>
-          <div className="text-2xl font-extrabold font-mono-tac mt-1 text-cyan-300">
+          <div className="text-2xl font-extrabold font-mono-tac mt-1" style={{ color: 'var(--tone-cyan)' }}>
             {trends?.totalKills ?? 0}
           </div>
         </div>
@@ -162,7 +166,7 @@ export const TrendsDashboard: React.FC = () => {
         >
           <div className="text-[11px] uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--muted)' }}>
             <Skull className="w-3.5 h-3.5 text-rose-400" />
-            Total Deaths / K/D
+            Deaths · K/D
           </div>
           <div className="text-2xl font-extrabold font-mono-tac mt-1 text-rose-400">
             {trends?.totalDeaths ?? 0}{' '}
@@ -180,11 +184,12 @@ export const TrendsDashboard: React.FC = () => {
           className="p-4 rounded-xl border space-y-3"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold">Score-Per-Min (SPM) &amp; Outcome Progression</h2>
-            <span className="text-[11px] font-mono-tac" style={{ color: 'var(--muted)' }}>
-              Green = Win · Red = Loss
-            </span>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-sm font-bold">SPM &amp; Outcomes</h2>
+            <InfoTip
+              title="SPM & Outcomes"
+              content="Score per minute by match. Green = Win, Red = Loss. Click any bar to open in Replay Studio."
+            />
           </div>
 
           {points.length === 0 ? (
@@ -194,7 +199,7 @@ export const TrendsDashboard: React.FC = () => {
                 : 'Decode one or more matches in Match Library to plot progression.'}
             </div>
           ) : (
-            <div className="h-48 flex items-end gap-2 pt-4 pb-1 px-1 overflow-x-auto">
+            <div className="h-48 flex items-end gap-2.5 pt-4 pb-1 px-1 overflow-x-auto">
               {points.map((pt) => {
                 const hPct = Math.max(8, Math.round((pt.spm / maxSpm) * 100));
                 const isWin = pt.outcome === 'Victory';
@@ -206,7 +211,7 @@ export const TrendsDashboard: React.FC = () => {
                       setView('replay');
                     }}
                     title={`${pt.mapLabel} (${pt.startLocal}) — ${Math.round(pt.spm)} SPM · ${pt.airKills}A/${pt.groundKills}G/${pt.deaths}D`}
-                    className="flex-1 min-w-[28px] max-w-[54px] h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
+                    className="flex-1 min-w-[34px] max-w-[54px] h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
                   >
                     <span className="text-[10px] font-mono-tac opacity-80 group-hover:opacity-100">
                       {Math.round(pt.spm)}
@@ -219,7 +224,7 @@ export const TrendsDashboard: React.FC = () => {
                       }}
                     />
                     <span className="text-[9px] font-mono-tac truncate w-full text-center" style={{ color: 'var(--muted)' }}>
-                      {pt.mapLabel.slice(0, 6)}
+                      {pt.mapLabel.slice(0, 5)}
                     </span>
                   </button>
                 );
@@ -234,7 +239,13 @@ export const TrendsDashboard: React.FC = () => {
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <h2 className="text-sm font-bold">Death-Cause &amp; Altitude-Trap Scatter</h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-bold">Death Altitude Traps</h2>
+              <InfoTip
+                title="Death Altitude Traps"
+                content="Death altitude vs. match time. Hover any dot for killer & weapon."
+              />
+            </div>
             <div className="flex items-center gap-2 text-[10px] font-mono-tac">
               {Object.entries(DEATH_COLORS).map(([cat, col]) => (
                 <span key={cat} className="flex items-center gap-1">
@@ -309,7 +320,13 @@ export const TrendsDashboard: React.FC = () => {
           className="p-4 rounded-xl border space-y-3"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
-          <h2 className="text-sm font-bold">Weapon Kill Share</h2>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-sm font-bold">Top Weapons</h2>
+            <InfoTip
+              title="Top Weapons"
+              content="Total air & ground kills by weapon across filtered replays."
+            />
+          </div>
           {weapons.length === 0 ? (
             <div className="text-xs" style={{ color: 'var(--muted)' }}>
               No weapon kill records yet.
@@ -320,7 +337,7 @@ export const TrendsDashboard: React.FC = () => {
                 <div key={name} className="space-y-0.5 text-xs">
                   <div className="flex justify-between font-mono-tac">
                     <span className="truncate">{name}</span>
-                    <span className="font-bold text-cyan-300">{count}</span>
+                    <span className="font-bold" style={{ color: 'var(--tone-cyan)' }}>{count}</span>
                   </div>
                   <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--surface)' }}>
                     <div
@@ -342,13 +359,19 @@ export const TrendsDashboard: React.FC = () => {
           className="p-4 rounded-xl border space-y-3"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
-          <h2 className="text-sm font-bold">Air-to-Air BVR Kill Range Distribution</h2>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-sm font-bold">BVR Kill Ranges</h2>
+            <InfoTip
+              title="BVR Kill Ranges"
+              content="Air-to-air kill distance distribution in kilometers."
+            />
+          </div>
           <div className="h-44 flex items-end gap-3 pt-4 px-2">
             {rangeBins.map((b) => {
               const hPct = b.count === 0 ? 3 : Math.max(8, Math.round((b.count / maxRangeBin) * 100));
               return (
                 <div key={b.label} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
-                  <span className="text-[11px] font-mono-tac font-bold text-amber-300">{b.count}</span>
+                  <span className="text-[11px] font-mono-tac font-bold" style={{ color: 'var(--tone-amber)' }}>{b.count}</span>
                   <div
                     className="w-full rounded-t"
                     style={{

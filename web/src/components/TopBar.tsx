@@ -2,16 +2,19 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   BarChart3,
-  Cpu,
+  Download,
   FolderGit2,
+  Link2,
   Map as MapIcon,
   PlaySquare,
   Radio,
   Radar,
-  Terminal,
+  Smartphone,
+  Unlink2,
 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
 import type { ActiveViewType, ThemeType } from '../types';
+import { CopilotIcon, McpLinkIcon } from './ui/TacIcons';
 
 const NAV_ITEMS: { id: ActiveViewType; label: string; short: string; icon: React.ReactNode }[] = [
   { id: 'tactical', label: 'Tactical Map', short: 'Map', icon: <MapIcon className="w-3.5 h-3.5" /> },
@@ -36,7 +39,13 @@ export const TopBar: React.FC = () => {
   const lastMcpPulseAt = useTacStore((s) => s.lastMcpPulseAt);
   const setView = useTacStore((s) => s.setView);
   const setTheme = useTacStore((s) => s.setTheme);
-  const setMcpModalOpen = useTacStore((s) => s.setMcpModalOpen);
+  const openMcpModal = useTacStore((s) => s.openMcpModal);
+  const setAiCopilotOpen = useTacStore((s) => s.setAiCopilotOpen);
+  const setUpdateModalOpen = useTacStore((s) => s.setUpdateModalOpen);
+  const updateStatus = useTacStore((s) => s.updateStatus);
+  const appVersion = useTacStore((s) => s.appVersion);
+  const deviceSyncMode = useTacStore((s) => s.deviceSyncMode);
+  const setDeviceSyncMode = useTacStore((s) => s.setDeviceSyncMode);
 
   const [mcpPulsing, setMcpPulsing] = useState(false);
 
@@ -58,8 +67,8 @@ export const TopBar: React.FC = () => {
       }}
     >
       {/* Left: Brand + Nav Tabs */}
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
             className="w-7 h-7 rounded-md flex items-center justify-center border shadow-sm"
             style={{
@@ -70,28 +79,23 @@ export const TopBar: React.FC = () => {
           >
             <Radar className="w-4 h-4" />
           </div>
-          <div className="leading-tight hidden sm:block">
-            <div className="text-xs font-extrabold tracking-widest uppercase flex items-center gap-1.5">
-              <span>WT-TAC</span>
-              <span
-                className="text-[9px] px-1 py-0.2 rounded font-mono-tac border"
-                style={{
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--accent)',
-                  backgroundColor: 'var(--surface)',
-                }}
-              >
-                AWACS
-              </span>
-            </div>
-            <div className="text-[10px] tracking-wider uppercase" style={{ color: 'var(--muted)' }}>
-              Tactical &amp; Replay Suite
-            </div>
+          <div className="hidden sm:flex items-center gap-1">
+            <span className="text-xs font-extrabold tracking-widest uppercase">WT-TAC</span>
+            <span
+              className="hidden 2xl:inline text-[9px] px-1 py-0.2 rounded font-mono-tac border"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--accent)',
+                backgroundColor: 'var(--surface)',
+              }}
+            >
+              AWACS
+            </span>
           </div>
         </div>
 
         <nav
-          className="flex items-center gap-1 p-0.5 rounded-lg border overflow-x-auto"
+          className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -103,7 +107,7 @@ export const TopBar: React.FC = () => {
               <button
                 key={item.id}
                 onClick={() => setView(item.id)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                   color: active ? 'var(--accent)' : 'var(--muted)',
@@ -111,8 +115,8 @@ export const TopBar: React.FC = () => {
                 }}
               >
                 {item.icon}
-                <span className="hidden md:inline">{item.label}</span>
-                <span className="md:hidden">{item.short}</span>
+                <span className="hidden 2xl:inline">{item.label}</span>
+                <span className="2xl:hidden">{item.short}</span>
               </button>
             );
           })}
@@ -120,7 +124,7 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* Right: Status Pills + Theme + MCP Setup */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         {/* WT Port 8111 Indicator */}
         <button
           onClick={() => setView('live')}
@@ -131,7 +135,7 @@ export const TopBar: React.FC = () => {
                 : 'War Thunder Port 8111 Connected (Hangar)'
               : 'War Thunder Port 8111 Offline'
           }
-          className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: live.inMatch ? 'var(--accent-2)' : 'var(--border)',
@@ -157,7 +161,7 @@ export const TopBar: React.FC = () => {
         {/* Replay Auto-Watcher / WS Sync Indicator */}
         <div
           title={wsConnected ? 'WebSocket Sync + Replay Auto-Watcher Active' : 'WebSocket Reconnecting...'}
-          className="hidden xl:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac"
+          className="hidden 2xl:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -168,30 +172,28 @@ export const TopBar: React.FC = () => {
           <span>{wsConnected ? 'WATCHER LIVE' : 'SYNCING'}</span>
         </div>
 
-        {/* Agent MCP Activity Pulse */}
+        {/* Multi-Device Camera/View Sync Mode */}
         <button
-          onClick={() => setMcpModalOpen(true)}
-          title={latestMcp ? `Last MCP call: ${latestMcp.tool} — ${latestMcp.summary}` : 'MCP Agent Activity Log'}
-          className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
+          onClick={() => setDeviceSyncMode(deviceSyncMode === 'mirror' ? 'independent' : 'mirror')}
+          title={
+            deviceSyncMode === 'independent'
+              ? 'Solo mode: panning & switching tabs on this device will NOT move your PC (click to mirror PC)'
+              : 'Sync mode: camera & active view mirror across PC and mobile devices (click for independent view on this device)'
+          }
+          className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
           style={{
-            backgroundColor: mcpPulsing ? 'var(--accent-soft)' : 'var(--surface)',
-            borderColor: mcpPulsing ? 'var(--accent)' : 'var(--border)',
-            color: mcpPulsing ? 'var(--accent)' : 'var(--text)',
+            backgroundColor: deviceSyncMode === 'independent' ? 'var(--surface)' : 'var(--accent-soft)',
+            borderColor: deviceSyncMode === 'independent' ? 'var(--border)' : 'var(--accent)',
+            color: deviceSyncMode === 'independent' ? 'var(--muted)' : 'var(--accent)',
           }}
         >
-          <Cpu className={`w-3.5 h-3.5 ${mcpPulsing ? 'animate-pulse' : ''}`} />
-          <span>MCP</span>
-          <span
-            className="px-1 rounded text-[10px]"
-            style={{ backgroundColor: 'var(--surface-2)', color: 'var(--accent)' }}
-          >
-            {mcpLog.length}
-          </span>
+          {deviceSyncMode === 'independent' ? <Unlink2 className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}
+          <span>{deviceSyncMode === 'independent' ? 'Solo' : 'Sync'}</span>
         </button>
 
         {/* Theme Switcher */}
         <div
-          className="flex items-center rounded-md border p-0.5 text-[11px]"
+          className="hidden xl:flex items-center rounded-md border p-0.5 text-[11px]"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -203,7 +205,7 @@ export const TopBar: React.FC = () => {
               <button
                 key={t.id}
                 onClick={() => setTheme(t.id)}
-                className="px-2 py-0.5 rounded font-medium cursor-pointer transition"
+                className="px-1.5 py-0.5 rounded font-medium cursor-pointer transition"
                 style={{
                   backgroundColor: active ? 'var(--surface-2)' : 'transparent',
                   color: active ? 'var(--accent)' : 'var(--muted)',
@@ -215,18 +217,86 @@ export const TopBar: React.FC = () => {
           })}
         </div>
 
-        {/* Setup MCP Button */}
+        {/* Version / Auto-Update Pill */}
         <button
-          onClick={() => setMcpModalOpen(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer transition hover:brightness-110"
+          onClick={() => setUpdateModalOpen(true)}
+          title={
+            updateStatus?.updateAvailable
+              ? `Update available: v${updateStatus.latestVersion} (click to install & restart)`
+              : `WT-TAC v${appVersion} — click to check for updates`
+          }
+          className={`hidden lg:flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-mono-tac font-bold cursor-pointer transition ${
+            updateStatus?.updateAvailable ? 'animate-pulse' : ''
+          }`}
+          style={{
+            backgroundColor: updateStatus?.updateAvailable ? 'rgba(57, 255, 136, 0.2)' : 'var(--surface)',
+            borderColor: updateStatus?.updateAvailable ? 'var(--accent-2)' : 'var(--border)',
+            color: updateStatus?.updateAvailable ? 'var(--accent-2)' : 'var(--muted)',
+          }}
+        >
+          {updateStatus?.updateAvailable && <Download className="w-3 h-3" />}
+          <span>{updateStatus?.updateAvailable ? `v${updateStatus.latestVersion}` : `v${appVersion}`}</span>
+        </button>
+
+        <span className="hidden sm:block h-4 w-px mx-0.5" style={{ backgroundColor: 'var(--border)' }} />
+
+        {/* Live Co-Pilot Button */}
+        <button
+          onClick={() => setAiCopilotOpen(true)}
+          title="Open Live AI Co-Pilot"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-bold cursor-pointer transition hover:brightness-110"
+          style={{
+            backgroundColor: 'rgba(16, 185, 129, 0.14)',
+            borderColor: 'var(--accent-2)',
+            color: 'var(--tone-emerald)',
+          }}
+        >
+          <CopilotIcon className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Co-Pilot</span>
+        </button>
+
+        {/* Prominent MCP Server Entrance (PC + LAN) */}
+        <button
+          onClick={() => openMcpModal('mcp')}
+          title={
+            latestMcp
+              ? `MCP Server (${mcpLog.length} calls) — Last: ${latestMcp.tool}`
+              : 'Connect AI agents on this PC or LAN via MCP'
+          }
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-bold cursor-pointer transition hover:brightness-110 ${
+            mcpPulsing ? 'ring-1 ring-cyan-400/70' : ''
+          }`}
           style={{
             backgroundColor: 'var(--accent-soft)',
             borderColor: 'var(--accent)',
             color: 'var(--accent)',
           }}
         >
-          <Terminal className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Setup MCP</span>
+          <McpLinkIcon className={`w-3.5 h-3.5 ${mcpPulsing ? 'animate-pulse' : ''}`} />
+          <span className="hidden sm:inline">MCP</span>
+          {mcpLog.length > 0 && (
+            <span
+              className="px-1 rounded text-[10px] font-mono-tac"
+              style={{ backgroundColor: 'var(--panel)', color: 'var(--accent)' }}
+            >
+              {mcpLog.length}
+            </span>
+          )}
+        </button>
+
+        {/* Mobile Access Button (QR / Wi-Fi) */}
+        <button
+          onClick={() => openMcpModal('mobile')}
+          title="Open WT-TAC on a phone or tablet over Wi-Fi/LAN"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer transition hover:brightness-110"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text)',
+          }}
+        >
+          <Smartphone className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
+          <span className="hidden md:inline">Mobile</span>
         </button>
       </div>
     </header>

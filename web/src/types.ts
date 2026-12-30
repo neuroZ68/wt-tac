@@ -388,7 +388,9 @@ export interface TrendsReport {
 export interface SubUnitOffset {
   dxM: number;
   dzM: number;
-  role: 'L' | 'T' | 'S' | 'C' | string;
+  role: 'L' | 'T' | 'S' | 'C' | 'A' | string;
+  name?: string;
+  rangeKm?: number;
 }
 
 export interface SamSite {
@@ -421,6 +423,7 @@ export interface BaseTarget {
   g: string;
   kp: number;
   aa: string;
+  subs?: SubUnitOffset[];
 }
 
 export interface AewRadar {
@@ -460,6 +463,8 @@ export interface AirfieldSite {
   g: string;
   kp: number;
   runway?: [number, number][];
+  aa?: string;
+  subs?: SubUnitOffset[];
 }
 
 export interface ConvoyLane {
@@ -805,8 +810,12 @@ export interface LiveSamStatus {
   intercepts: number;
   spottedLive: boolean;
   lastActiveSec?: number;
+  lastActiveAgeSec?: number;
+  coverHot?: boolean;
+  coverLastActiveSec?: number;
+  statusReason?: string;
   lastEvent?: string;
-  confidence?: 'high' | 'medium' | 'low' | string;
+  confidence?: 'high' | 'medium' | 'low' | 'extinct' | string;
 }
 
 export interface LiveSamSystemSummary {
@@ -816,9 +825,25 @@ export interface LiveSamSystemSummary {
   aliveCount: number;
   degradedCount: number;
   deadCount: number;
+  radarsTotal?: number;
   radarsKilled: number;
+  radarsRemaining?: number;
+  unattributedRadarsKilled?: number;
   launchersKilled: number;
   coverKilled: number;
+}
+
+export interface LiveAewStatus {
+  siteKey: string;
+  siteLabel: string;
+  grid: string;
+  xKm: number;
+  zKm: number;
+  status: 'alive' | 'dead' | 'unknown' | string;
+  spottedLive: boolean;
+  lastActiveSec?: number;
+  lastEvent?: string;
+  confidence?: 'high' | 'medium' | 'extinct' | string;
 }
 
 export interface PoiGuideState {
@@ -852,6 +877,9 @@ export interface LiveState {
   hotSams?: Record<string, LiveHotSam>;
   samStatuses?: Record<string, LiveSamStatus>;
   samSystemSummary?: LiveSamSystemSummary[];
+  aewStatuses?: Record<string, LiveAewStatus>;
+  aewKillsTotal?: number;
+  hudClockSec?: number;
   liveDeaths?: LiveSamDeath[];
   hudFeed?: LiveHudEvent[];
   playerXKm: number;
@@ -865,6 +893,47 @@ export interface LiveState {
   fuelKg: number;
   objects: LiveObj[];
   updatedAt: number;
+  logSessionId?: string;
+  resumedSession?: boolean;
+}
+
+export interface LiveLogSessionMeta {
+  id: string;
+  startedAtMs: number;
+  updatedAtMs: number;
+  endedAtMs?: number;
+  active: boolean;
+  mapId?: string;
+  mapName?: string;
+  mirror?: boolean;
+  myTeam?: number;
+  craft?: string;
+  hudClockSec?: number;
+  tickCount: number;
+  hudEventCount: number;
+  lastSeq: number;
+  segments: number;
+  prunedSegments?: number;
+  resumedCount?: number;
+  sizeBytes: number;
+}
+
+export interface LiveLogStatus {
+  enabled: boolean;
+  logDir: string;
+  maxMB: number;
+  maxBytes: number;
+  usedBytes: number;
+  usedMB: number;
+  usagePct: number;
+  sessionCount: number;
+  activeSessionId?: string;
+  resumedSession?: boolean;
+  hasCheckpoint: boolean;
+  prunedFiles: number;
+  prunedBytes: number;
+  lastPrunedAtMs?: number;
+  sessions: LiveLogSessionMeta[];
 }
 
 // Agentic Dynamic UI & Custom Layer Primitives
@@ -1045,4 +1114,87 @@ export interface ToastItem {
   message: string;
   level: 'info' | 'success' | 'warn' | 'error';
   ts: number;
+}
+
+export interface NetworkAddress {
+  ip: string;
+  iface: string;
+  kind: 'lan' | 'vpn' | 'virtual' | string;
+  url: string;
+  mcpUrl: string;
+  sseUrl: string;
+  recommended: boolean;
+}
+
+export interface NetworkInfo {
+  bindHost: string;
+  lanEnabled: boolean;
+  port: number;
+  hostname: string;
+  primaryIp: string;
+  primaryUrl: string;
+  primaryMcpUrl: string;
+  primarySseUrl: string;
+  localUrl: string;
+  tokenRequired: boolean;
+  addresses: NetworkAddress[];
+  firewallCommand: string;
+  firewallStatus?: 'allowed' | 'not_configured' | 'unknown' | string;
+  firewallCanAutoEnable?: boolean;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  releaseName?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  publishedAt?: string;
+  assetName?: string;
+  assetUrl?: string;
+  assetSize?: number;
+  installMode: string;
+  canAutoInstall: boolean;
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'up_to_date' | 'error' | string;
+  progressPct: number;
+  error?: string;
+  checkedAt?: number;
+}
+
+export interface AIConfigPublic {
+  provider: 'openrouter' | 'openai' | 'anthropic' | 'ollama' | 'custom' | string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyPreview?: string;
+  source: 'saved' | 'env' | 'none' | string;
+}
+
+export interface AIChatToolCall {
+  tool: string;
+  summary: string;
+  isError: boolean;
+}
+
+export interface AIChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  toolCalls?: AIChatToolCall[];
+  ts?: number;
+}
+
+export interface LiveBriefing {
+  connected: boolean;
+  inMatch: boolean;
+  detectedMapId?: string;
+  detectedMapName?: string;
+  detectedMyTeam?: number;
+  hudClockSec?: number;
+  playerCraft?: string;
+  altM?: number;
+  mach?: number;
+  headingDeg?: number;
+  summaryText: string;
+  updatedAt?: number;
 }

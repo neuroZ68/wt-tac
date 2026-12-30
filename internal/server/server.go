@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -15,8 +16,11 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/wttac/wt-tac/internal/decoder"
+	"github.com/wttac/wt-tac/internal/desktop"
+	"github.com/wttac/wt-tac/internal/live8111"
 	"github.com/wttac/wt-tac/internal/mcp"
 	"github.com/wttac/wt-tac/internal/model"
+	"github.com/wttac/wt-tac/internal/version"
 	"github.com/wttac/wt-tac/web"
 )
 
@@ -39,10 +43,13 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 			dataVersion = ctx.Strategy.DataVersion()
 		}
 		resp := map[string]any{
-			"ok":      true,
-			"service": "wt-tac",
-			"replays": len(list),
-			"maps":    mapCount,
+			"ok":            true,
+			"service":       "wt-tac",
+			"version":       version.CleanVersion(),
+			"desktopEngine": desktop.NativeEngine(),
+			"launchMode":    ctx.DesktopMode,
+			"replays":       len(list),
+			"maps":          mapCount,
 		}
 		if dataVersion != "" {
 			resp["dataVersion"] = dataVersion
@@ -81,8 +88,155 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 		ctx.Store.AddWSClient(conn)
 	})
 
-	// Streamable HTTP MCP
+	// Streamable HTTP MCP + Legacy HTTP+SSE MCP (for iPad & older MCP clients)
 	mux.HandleFunc("/mcp", mcpSrv.HandleHTTP)
+	mux.HandleFunc("/sse", mcpSrv.HandleSSE)
+	mux.HandleFunc("/messages", mcpSrv.HandleSSEMessage)
+
+	// LAN / iPad Network Discovery & One-Click Private LAN Firewall
+	mux.HandleFunc("/api/network", func(w http.ResponseWriter, r *http.Request) {
+		info := DiscoverLAN(ctx.BindHost, ctx.DefaultPort, strings.TrimSpace(ctx.AuthToken) != "")
+		writeJSON(w, http.StatusOK, info)
+	})
+	mux.HandleFunc("/api/network/firewall", func(w http.ResponseWriter, r *http.Request) {
+		info := DiscoverLAN(ctx.BindHost, ctx.DefaultPort, strings.TrimSpace(ctx.AuthToken) != "")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"firewallStatus":        info.FirewallStatus,
+			"firewallCanAutoEnable": info.FirewallCanAutoEnable,
+			"firewallCommand":       info.FirewallCommand,
+		})
+	})
+	mux.HandleFunc("/api/network/firewall/enable", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		st, err := EnableLANFirewall(ctx.DefaultPort)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":             false,
+				"firewallStatus": st,
+				"error":          err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"firewallStatus": st,
+		})
+	})
+
+	// System Actions (open web page version in default browser)
+	mux.HandleFunc("/api/system/open-browser", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		if ctx.OpenBrowserFn != nil {
+			ctx.OpenBrowserFn()
+		} else {
+			desktop.OpenExternalBrowser("http://127.0.0.1:" + strconv.Itoa(ctx.DefaultPort))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	// Auto-Updater (GitHub Releases + SHA-256 verification)
+	mux.HandleFunc("/api/update/status", func(w http.ResponseWriter, r *http.Request) {
+		if ctx.Updater == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"currentVersion": version.CleanVersion(),
+				"state":          "idle",
+				"canAutoInstall": false,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, ctx.Updater.Snapshot())
+	})
+	mux.HandleFunc("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		if ctx.Updater == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "updater not configured"})
+			return
+		}
+		st, err := ctx.Updater.CheckNow(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusOK, st)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+	mux.HandleFunc("/api/update/apply", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		if ctx.Updater == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "updater not configured"})
+			return
+		}
+		cur := ctx.Updater.Snapshot()
+		if !cur.UpdateAvailable {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "no update available"})
+			return
+		}
+		if !cur.CanAutoInstall {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "auto-install unavailable for this package format", "releaseUrl": cur.ReleaseURL})
+			return
+		}
+		go func() {
+			_ = ctx.Updater.ApplyUpdate(context.Background())
+		}()
+		writeJSON(w, http.StatusAccepted, ctx.Updater.Snapshot())
+	})
+
+	// Zero-Key Live Tactical Briefing (iPad quick sitrep & Apple Shortcuts / Siri)
+	mux.HandleFunc("/api/live/briefing", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, BuildLiveBriefing(ctx))
+	})
+
+	// In-App AI Co-Pilot Configuration & Live MCP Tool-Calling Chat
+	mux.HandleFunc("/api/ai/config", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			cfg, src := loadAIConfig(ctx)
+			writeJSON(w, http.StatusOK, maskAIConfig(cfg, src))
+		case http.MethodPost:
+			var upd aiConfigUpdate
+			if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&upd); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			pub, err := saveAIConfig(ctx, upd)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, pub)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+	mux.HandleFunc("/api/ai/chat", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		var req aiChatRequest
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := runAIChat(r.Context(), ctx, mcpSrv, req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
 
 	// Replays
 	mux.HandleFunc("/api/replays", func(w http.ResponseWriter, r *http.Request) {
@@ -429,6 +583,168 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 		ctx.Live.FetchMapImage(w)
 	})
 
+	// Rolling raw Port 8111 telemetry logs & mid-match recovery status
+	getLogStore := func() *live8111.LogStore {
+		if ctx.Live == nil {
+			return nil
+		}
+		return ctx.Live.LogStore()
+	}
+	emptyLogStatus := func() model.LiveLogStatus {
+		return model.LiveLogStatus{
+			Enabled:  false,
+			MaxMB:    live8111.DefaultLogMaxMB,
+			MaxBytes: live8111.DefaultLogMaxBytes,
+			Sessions: []model.LiveLogSessionMeta{},
+		}
+	}
+	mux.HandleFunc("/api/live/logs", func(w http.ResponseWriter, r *http.Request) {
+		ls := getLogStore()
+		switch r.Method {
+		case http.MethodGet:
+			if ls == nil {
+				writeJSON(w, http.StatusOK, emptyLogStatus())
+				return
+			}
+			writeJSON(w, http.StatusOK, ls.Status())
+		case http.MethodDelete:
+			if ls == nil {
+				http.Error(w, "live log store unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if err := ls.ClearAll(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, ls.Status())
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	mux.HandleFunc("/api/live/logs/config", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		ls := getLogStore()
+		if ls == nil {
+			http.Error(w, "live log store unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var body struct {
+			Enabled *bool `json:"enabled"`
+			MaxMB   *int  `json:"maxMB"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body.MaxMB != nil && (*body.MaxMB < live8111.MinLogMaxMB || *body.MaxMB > live8111.MaxLogMaxMB) {
+			http.Error(w, "maxMB must be between "+strconv.Itoa(live8111.MinLogMaxMB)+" and "+strconv.Itoa(live8111.MaxLogMaxMB), http.StatusBadRequest)
+			return
+		}
+		st, err := ls.UpdateConfig(body.Enabled, body.MaxMB, nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+	mux.HandleFunc("/api/live/logs/clear", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+			http.Error(w, "POST or DELETE required", http.StatusMethodNotAllowed)
+			return
+		}
+		ls := getLogStore()
+		if ls == nil {
+			http.Error(w, "live log store unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := ls.ClearAll(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, ls.Status())
+	})
+	mux.HandleFunc("/api/live/logs/sessions/", func(w http.ResponseWriter, r *http.Request) {
+		ls := getLogStore()
+		if ls == nil {
+			http.Error(w, "live log store unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		rest := strings.TrimPrefix(r.URL.Path, "/api/live/logs/sessions/")
+		rest = strings.Trim(rest, "/")
+		if rest == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.HasSuffix(rest, "/download") {
+			rawID := strings.TrimSuffix(rest, "/download")
+			if strings.ContainsAny(rawID, `/\`) || rawID == "." || rawID == ".." {
+				http.Error(w, "invalid session id", http.StatusBadRequest)
+				return
+			}
+			_, resolvedID, err := ls.GetSessionMeta(filepath.Base(rawID))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="wt8111_`+resolvedID+`.jsonl"`)
+			w.WriteHeader(http.StatusOK)
+			_ = ls.StreamSessionJSONL(resolvedID, w)
+			return
+		}
+		if strings.HasSuffix(rest, "/delete") && (r.Method == http.MethodPost || r.Method == http.MethodDelete) {
+			rawID := strings.TrimSuffix(rest, "/delete")
+			if strings.ContainsAny(rawID, `/\`) || rawID == "." || rawID == ".." {
+				http.Error(w, "invalid session id", http.StatusBadRequest)
+				return
+			}
+			if err := ls.DeleteSession(filepath.Base(rawID)); err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, ls.Status())
+			return
+		}
+		if strings.ContainsAny(rest, `/\`) || rest == "." || rest == ".." {
+			http.Error(w, "invalid session id", http.StatusBadRequest)
+			return
+		}
+		id := filepath.Base(rest)
+		if r.Method == http.MethodDelete {
+			if err := ls.DeleteSession(id); err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, ls.Status())
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		limit := 100
+		if v := r.URL.Query().Get("limit"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		onlyHud := r.URL.Query().Get("onlyHud") == "true"
+		tail := r.URL.Query().Get("tail") != "false"
+		meta, records, err := ls.ReadSessionRecords(id, limit, onlyHud, tail)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"meta":    meta,
+			"count":   len(records),
+			"records": records,
+		})
+	})
+
 	// Plug-in External TTS Proxy (avoids browser CORS blocks for OpenAI, ElevenLabs, Kokoro/Piper, or custom webhooks)
 	mux.HandleFunc("/api/tts", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -624,6 +940,8 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 			if _, statErr := fs.Stat(distFS, p); statErr == nil {
 				if p == "index.html" {
 					w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+				} else if strings.HasSuffix(strings.ToLower(p), ".webmanifest") {
+					w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
 				}
 				fileSrv.ServeHTTP(w, r)
 				return
@@ -638,7 +956,18 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 		})
 	}
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

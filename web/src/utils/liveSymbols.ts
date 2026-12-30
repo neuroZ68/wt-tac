@@ -75,7 +75,9 @@ export function classifyLiveObj(obj: LiveObj): { cat: LiveUnitCategory; side: Li
       else if (ic.includes('assault') || ic.includes('attack') || ic.includes('strike')) cat = 'air_attacker';
       else if (ic.includes('heli')) cat = 'air_heli';
       else cat = 'air_fighter';
-    } else if (ic.includes('carrier')) cat = 'ship_carrier';
+    } else if (ic.includes('tankdestroyer') || ic === 'spg') cat = 'armor';
+    else if (ic.includes('ammocarrier') || ic.includes('personnelcarrier')) cat = 'wheeled';
+    else if (ic.includes('aircraftcarrier') || ic === 'carrier') cat = 'ship_carrier';
     else if (ic.includes('destroyer') || ic.includes('cruiser') || ic.includes('frigate') || ic.includes('battleship') || ic.includes('corvette') || ic.includes('boat') || ic.includes('ship') || ic.includes('vessel')) cat = 'ship_warship';
     else if (ic.includes('radar') || ic.includes('ewr') || ic.includes('aew')) cat = 'radar';
     else if (ic.includes('sam') || ic.includes('spaa') || ic.includes('airdef') || ic.includes('aaa') || ic.includes('flak') || ic.includes('pantsir') || ic.includes('crotale')) cat = 'aa';

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -217,4 +218,22 @@ func TestLinuxAndProtonReplayDiscoveryHelpers(t *testing.T) {
 	if len(libs) != 2 || libs[1] != "/run/media/mmcblk0p1/SteamLibrary" {
 		t.Fatalf("parseSteamLibraryFolders(unix) = %v, want 2 libs including Steam Deck SD path", libs)
 	}
+}
+
+func TestReadRegValueNative(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		if got := readRegValue(`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "ProductName"); got != "" {
+			t.Fatalf("expected empty on non-windows, got %q", got)
+		}
+		return
+	}
+	prod := readRegValue(`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "ProductName")
+	if prod == "" {
+		t.Fatalf("expected non-empty ProductName from native Windows registry lookup")
+	}
+	if missing := readRegValue(`HKLM\SOFTWARE\NonExistent_WT_TAC_Key`, "Missing"); missing != "" {
+		t.Fatalf("expected empty string for missing registry key, got %q", missing)
+	}
+	_ = queryWindowsSteamPaths()
+	_ = queryWindowsWTPaths()
 }

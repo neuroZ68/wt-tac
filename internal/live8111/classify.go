@@ -59,7 +59,12 @@ func ClassifyLiveCategory(objType, icon string) string {
 	}
 
 	switch {
-	case strings.Contains(ic, "carrier"), strings.Contains(ic, "aircraftcarrier"):
+	// Ground vehicle icons containing "destroyer"/"carrier" MUST be checked before naval ships.
+	case strings.Contains(ic, "tankdestroyer"), ic == "spg":
+		return "armor"
+	case strings.Contains(ic, "ammocarrier"), strings.Contains(ic, "personnelcarrier"):
+		return "wheeled"
+	case strings.Contains(ic, "aircraftcarrier"), ic == "carrier":
 		return "ship_carrier"
 	case strings.Contains(ic, "destroyer"), strings.Contains(ic, "cruiser"),
 		strings.Contains(ic, "frigate"), strings.Contains(ic, "battleship"),

@@ -1,0 +1,55 @@
+; WT-TAC Windows Installer (Inno Setup 6)
+; Produces WT-TAC-Setup-<MyAppVersion>-windows-amd64.exe
+; Supports per-user install (no admin required) AND silent in-app auto-updates:
+;   WT-TAC-Setup.exe /VERYSILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS
+
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
+#endif
+
+[Setup]
+AppId={{8F9C6C2A-3D4E-4B15-9E71-5A4C2D8E9B01}
+AppName=WT-TAC
+AppVersion={#MyAppVersion}
+AppVerName=WT-TAC v{#MyAppVersion}
+AppPublisher=WT-TAC Open Source
+AppPublisherURL=https://github.com/neuroZ68/wt-tac
+AppSupportURL=https://github.com/neuroZ68/wt-tac/issues
+AppUpdatesURL=https://github.com/neuroZ68/wt-tac/releases
+DefaultDirName={autopf}\WT-TAC
+DefaultGroupName=WT-TAC
+OutputDir=..\..\dist
+OutputBaseFilename=WT-TAC-Setup-{#MyAppVersion}-windows-amd64
+SetupIconFile=..\wt-tac.ico
+UninstallDisplayIcon={app}\wt-tac.exe
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
+RestartApplications=yes
+DisableProgramGroupPage=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Shortcuts:"
+
+[Files]
+Source: "..\..\dist\wt-tac.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\assets\nt-map\*"; DestDir: "{app}\assets\nt-map"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\wt-tac.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\WT-TAC"; Filename: "{app}\wt-tac.exe"; Parameters: "serve"; WorkingDir: "{app}"; IconFilename: "{app}\wt-tac.ico"; Comment: "WT-TAC · War Thunder Tactical Map & 3D Replay Studio"
+Name: "{group}\WT-TAC (Web Browser Mode)"; Filename: "{app}\wt-tac.exe"; Parameters: "serve --web"; WorkingDir: "{app}"; IconFilename: "{app}\wt-tac.ico"; Comment: "Open WT-TAC in your default web browser"
+Name: "{group}\Uninstall WT-TAC"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\WT-TAC"; Filename: "{app}\wt-tac.exe"; Parameters: "serve"; WorkingDir: "{app}"; IconFilename: "{app}\wt-tac.ico"; Tasks: desktopicon; Comment: "WT-TAC · War Thunder Tactical Map & 3D Replay Studio"
+
+[Run]
+Filename: "{app}\wt-tac.exe"; Parameters: "serve"; WorkingDir: "{app}"; Description: "Launch WT-TAC now"; Flags: nowait postinstall skipifsilent

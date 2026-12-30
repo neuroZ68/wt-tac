@@ -17,7 +17,6 @@ import {
   Send,
   ShieldAlert,
   Skull,
-  Sparkles,
   Trash2,
   Trophy,
   X,
@@ -25,6 +24,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useTacStore } from '../store/useTacStore';
+import { InfoTip, SectionHeader, ToggleSwitch } from './ui/InfoTip';
+import { TacIntelIcon } from './ui/TacIcons';
 import type { AirfieldSite, NEMapBundle, SamSite } from '../types';
 import { renderCustomLayers, type CanvasHitItem } from '../utils/customLayers';
 import {
@@ -191,6 +192,9 @@ export const ReplayStudio: React.FC = () => {
   const [comparePlayerId, setComparePlayerId] = useState<number | null>(null);
   const [jumpTarget3D, setJumpTarget3D] = useState<{ x: number; z: number; altM?: number; seq: number } | null>(null);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [replayDrawerOpen, setReplayDrawerOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1100 : true,
+  );
   const [aiQuestion, setAiQuestion] = useState('');
   const [requestingAI, setRequestingAI] = useState(false);
   const [lastPrompt, setLastPrompt] = useState('');
@@ -213,6 +217,13 @@ export const ReplayStudio: React.FC = () => {
     cz: 0,
     moved: false,
   });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    anchorWx: number;
+    anchorWz: number;
+  } | null>(null);
 
   const rc = ui.replayControl;
   const viewMode = (rc.viewMode === '3d' ? '3d' : '2d') as '2d' | '3d';
@@ -1703,28 +1714,24 @@ export const ReplayStudio: React.FC = () => {
         >
           <Activity className="w-8 h-8 mx-auto" style={{ color: 'var(--accent)' }} />
           <h2 className="text-base font-bold">
-            {loadingMatch ? 'Decoding & Loading Replay...' : 'No Replay Loaded in Studio'}
+            {loadingMatch ? 'Loading Replay…' : 'Select a Replay'}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            Select a match below or open the Match Library to decode a{' '}
-            <code className="font-mono-tac">.wrpl</code> file.
-          </p>
           {replays.length > 0 && (
             <div className="space-y-1.5 text-left max-h-60 overflow-y-auto pt-2">
               {replays.slice(0, 8).map((r) => (
                 <button
                   key={r.id}
                   onClick={() => void loadReplay(r.id)}
-                  className="w-full p-2 rounded border flex items-center justify-between text-xs hover:brightness-110 cursor-pointer"
+                  className="w-full p-2 rounded border flex items-center justify-between gap-2 text-xs hover:brightness-110 cursor-pointer"
                   style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
                 >
-                  <div className="truncate">
+                  <div className="truncate min-w-0 flex-1 text-left">
                     <span className="font-bold">{r.mapLabel || r.fileName}</span>
                     <span className="ml-2 text-[10px] font-mono-tac" style={{ color: 'var(--muted)' }}>
                       {r.modifiedLocal}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {r.aiStatus === 'analyzed' && r.aiGrade && (
                       <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono-tac text-[10px] font-bold">
                         AI {r.aiGrade}
@@ -1912,6 +1919,18 @@ export const ReplayStudio: React.FC = () => {
             >
               Focus Me
             </button>
+
+            <button
+              onClick={() => setReplayDrawerOpen((o) => !o)}
+              className="px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer xl:hidden"
+              style={{
+                backgroundColor: replayDrawerOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                borderColor: replayDrawerOpen ? 'var(--accent)' : 'var(--border)',
+                color: replayDrawerOpen ? 'var(--accent)' : 'var(--text)',
+              }}
+            >
+              {replayDrawerOpen ? 'Hide Panel' : 'Panel'}
+            </button>
           </div>
         </div>
 
@@ -1942,9 +1961,32 @@ export const ReplayStudio: React.FC = () => {
           ) : (
             <canvas
               ref={canvasRef}
-              className="w-full h-full block cursor-grab active:cursor-grabbing"
+              className="w-full h-full block touch-canvas cursor-grab active:cursor-grabbing"
               onWheel={handleWheel}
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+                if (pointersRef.current.size === 2) {
+                  const pts = Array.from(pointersRef.current.values());
+                  const cw = Math.max(1, Math.round(rect.width));
+                  const ch = Math.max(1, Math.round(rect.height));
+                  const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                  const midX = (pts[0].x + pts[1].x) / 2;
+                  const midY = (pts[0].y + pts[1].y) / 2;
+                  const vp: MapViewport = { minKm: bounds.minKm, spanKm: bounds.spanKm, w: cw, h: ch, cam };
+                  const [anchorWx, anchorWz] = screenToWorld(midX, midY, vp);
+                  pinchRef.current = { startDist: dist, startZoom: cam.zoom, anchorWx, anchorWz };
+                  dragRef.current.active = false;
+                  return;
+                }
+                if (pointersRef.current.size > 2) return;
                 dragRef.current = {
                   active: true,
                   sx: e.clientX,
@@ -1954,49 +1996,93 @@ export const ReplayStudio: React.FC = () => {
                   moved: false,
                 };
               }}
-              onMouseMove={(e) => {
+              onPointerMove={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const cw = Math.max(1, Math.round(rect.width));
                 const ch = Math.max(1, Math.round(rect.height));
                 const sx = e.clientX - rect.left;
                 const sy = e.clientY - rect.top;
-                const vp: MapViewport = { minKm: bounds.minKm, spanKm: bounds.spanKm, w: cw, h: ch, cam };
-                const [wx, wz] = screenToWorld(sx, sy, vp);
-                setCursorWorld({ x: wx, z: wz });
+                const isTouch = e.pointerType === 'touch';
 
-                if (dragRef.current.active) {
-                  const dx = e.clientX - dragRef.current.sx;
-                  const dy = e.clientY - dragRef.current.sy;
-                  if (Math.hypot(dx, dy) > 3) dragRef.current.moved = true;
-                  const pxPerKm = ((Math.min(cw, ch) * 0.94) / bounds.spanKm) * cam.zoom;
+                if (pointersRef.current.has(e.pointerId)) {
+                  pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+                }
+                if (pointersRef.current.size >= 2 && pinchRef.current) {
+                  const pts = Array.from(pointersRef.current.values());
+                  const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                  const midX = (pts[0].x + pts[1].x) / 2;
+                  const midY = (pts[0].y + pts[1].y) / 2;
+                  const nextZoom = Math.max(0.7, Math.min(80, pinchRef.current.startZoom * (dist / pinchRef.current.startDist)));
+                  const pxPerKm = ((Math.min(cw, ch) * 0.94) / bounds.spanKm) * nextZoom;
                   setCam({
-                    ...cam,
-                    cx: dragRef.current.cx - dx / pxPerKm,
-                    cz: dragRef.current.cz + dy / pxPerKm,
+                    cx: pinchRef.current.anchorWx - (midX - cw / 2) / pxPerKm,
+                    cz: pinchRef.current.anchorWz + (midY - ch / 2) / pxPerKm,
+                    zoom: nextZoom,
                   });
                   return;
                 }
 
-                let found: ReplayHitItem | null = null;
-                for (let i = hitsRef.current.length - 1; i >= 0; i--) {
-                  const h = hitsRef.current[i];
-                  if (Math.hypot(sx - h.x, sy - h.y) <= h.r) {
-                    found = h;
-                    break;
-                  }
+                const vp: MapViewport = { minKm: bounds.minKm, spanKm: bounds.spanKm, w: cw, h: ch, cam };
+                const [wx, wz] = screenToWorld(sx, sy, vp);
+                if (!isTouch || pointersRef.current.size === 1) {
+                  setCursorWorld({ x: wx, z: wz });
                 }
-                setHovered(found ? { x: sx, y: sy, item: found } : null);
+
+                if (dragRef.current.active) {
+                  const dx = e.clientX - dragRef.current.sx;
+                  const dy = e.clientY - dragRef.current.sy;
+                  const threshold = isTouch ? 10 : 3;
+                  if (Math.hypot(dx, dy) > threshold) dragRef.current.moved = true;
+                  if (dragRef.current.moved || !isTouch) {
+                    const pxPerKm = ((Math.min(cw, ch) * 0.94) / bounds.spanKm) * cam.zoom;
+                    setCam({
+                      ...cam,
+                      cx: dragRef.current.cx - dx / pxPerKm,
+                      cz: dragRef.current.cz + dy / pxPerKm,
+                    });
+                  }
+                  return;
+                }
+
+                if (!isTouch) {
+                  let found: ReplayHitItem | null = null;
+                  for (let i = hitsRef.current.length - 1; i >= 0; i--) {
+                    const h = hitsRef.current[i];
+                    if (Math.hypot(sx - h.x, sy - h.y) <= h.r) {
+                      found = h;
+                      break;
+                    }
+                  }
+                  setHovered(found ? { x: sx, y: sy, item: found } : null);
+                }
               }}
-              onMouseUp={(e) => {
+              onPointerUp={(e) => {
+                const isTouch = e.pointerType === 'touch';
+                pointersRef.current.delete(e.pointerId);
+                if (pointersRef.current.size < 2) pinchRef.current = null;
+                if (pointersRef.current.size > 0) {
+                  const rem = Array.from(pointersRef.current.values())[0];
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  dragRef.current = {
+                    active: true,
+                    sx: rem.x + rect.left,
+                    sy: rem.y + rect.top,
+                    cx: cam.cx,
+                    cz: cam.cz,
+                    moved: true,
+                  };
+                  return;
+                }
                 const wasClick = dragRef.current.active && !dragRef.current.moved;
                 dragRef.current.active = false;
                 if (wasClick) {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const sx = e.clientX - rect.left;
                   const sy = e.clientY - rect.top;
+                  const extraR = isTouch ? 10 : 0;
                   for (let i = hitsRef.current.length - 1; i >= 0; i--) {
                     const h = hitsRef.current[i];
-                    if (Math.hypot(sx - h.x, sy - h.y) <= h.r) {
+                    if (Math.hypot(sx - h.x, sy - h.y) <= h.r + extraR) {
                       if (h.entity) {
                         handleSelectEntity(h.entity);
                       } else if (h.playerId) {
@@ -2008,8 +2094,17 @@ export const ReplayStudio: React.FC = () => {
                   }
                 }
               }}
+              onPointerCancel={(e) => {
+                pointersRef.current.delete(e.pointerId);
+                if (pointersRef.current.size < 2) pinchRef.current = null;
+                if (pointersRef.current.size === 0) dragRef.current.active = false;
+              }}
+              onLostPointerCapture={(e) => {
+                pointersRef.current.delete(e.pointerId);
+                if (pointersRef.current.size < 2) pinchRef.current = null;
+                if (pointersRef.current.size === 0) dragRef.current.active = false;
+              }}
               onMouseLeave={() => {
-                dragRef.current.active = false;
                 setHovered(null);
               }}
             />
@@ -2084,7 +2179,7 @@ export const ReplayStudio: React.FC = () => {
           {/* Bottom-Left Quick Layer Bar + Scale Bar + Legend */}
           <div className="absolute bottom-8 left-2.5 right-2.5 flex items-end justify-between gap-2 pointer-events-none z-10">
             <div
-              className="flex flex-wrap items-center gap-0.5 p-1 rounded-lg border backdrop-blur-md text-[9.5px] pointer-events-auto shadow-lg"
+              className="flex flex-wrap items-center gap-0.5 p-1 rounded-lg border backdrop-blur-md text-[9.5px] pointer-events-auto shadow-lg min-w-0 max-w-full"
               style={{ backgroundColor: 'rgba(8, 16, 28, 0.90)', borderColor: 'var(--border-strong)' }}
             >
               {[
@@ -2181,7 +2276,7 @@ export const ReplayStudio: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5 pointer-events-auto">
+            <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
               <div
                 className="px-2 py-1 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac flex items-center gap-2"
                 style={{ backgroundColor: 'rgba(8, 16, 28, 0.86)', borderColor: 'var(--border)', color: '#cbd5e1' }}
@@ -2237,7 +2332,16 @@ export const ReplayStudio: React.FC = () => {
                 X {cursorWorld ? cursorWorld.x.toFixed(1) : '0.0'} · Z {cursorWorld ? cursorWorld.z.toFixed(1) : '0.0'} km
               </span>
               <span className="text-amber-300">{cam.zoom.toFixed(1)}×</span>
-              {!isNE && !capturedMap && <span className="text-slate-400">AWACS Chart (play once live to cache WT map image)</span>}
+              {!isNE && !capturedMap && (
+                <span className="inline-flex items-center gap-1 text-slate-400 pointer-events-auto">
+                  <span>AWACS Grid</span>
+                  <InfoTip
+                    title="Cached Map Image"
+                    content="Play this map once with Live 8111 enabled to automatically cache its War Thunder tactical map image."
+                    iconSize={11}
+                  />
+                </span>
+              )}
             </div>
             <span className="text-slate-400 truncate max-w-xs">
               {hovered ? hovered.item.title : `${activePositions.length} active aircraft @ ${formatClock(rc.currentTimeSec)}`}
@@ -2389,17 +2493,24 @@ export const ReplayStudio: React.FC = () => {
       </div>
 
       {/* Right Dock: AI Debrief / Unit Inspector / Death Autopsy / Top Score Rackers / Events / Layers */}
+      {replayDrawerOpen && (
+        <div
+          onClick={() => setReplayDrawerOpen(false)}
+          className="fixed inset-0 bg-black/45 z-20 xl:hidden"
+        />
+      )}
       <aside
-        className="w-80 lg:w-96 shrink-0 border-l flex flex-col overflow-hidden"
+        className={`${replayDrawerOpen ? 'flex' : 'hidden xl:flex'} fixed inset-y-12 right-0 w-[min(380px,92vw)] shadow-2xl border-l flex-col overflow-hidden z-30 xl:static xl:inset-auto xl:w-96 xl:shrink-0 xl:shadow-none xl:z-auto`}
         style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
       >
         <div
-          className="p-1.5 border-b grid grid-cols-6 gap-1 text-[9.5px]"
+          className="p-1.5 border-b flex items-center gap-1 text-[9.5px]"
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
         >
+          <div className="grid grid-cols-6 gap-1 flex-1">
           {(
             [
-              { id: 'ai', label: ai?.grade ? `AI ${ai.grade}` : pendingForCurrent ? 'AI •' : 'AI', icon: <Sparkles className="w-3 h-3" /> },
+              { id: 'ai', label: ai?.grade ? `AI ${ai.grade}` : pendingForCurrent ? 'AI •' : 'AI', icon: <TacIntelIcon className="w-3 h-3" /> },
               { id: 'unit', label: selectedEntity ? 'Unit •' : 'Unit', icon: <Radar className="w-3 h-3" /> },
               { id: 'deaths', label: `Dth (${activeMatch.review.deaths})`, icon: <Skull className="w-3 h-3" /> },
               { id: 'leaders', label: 'Top', icon: <Trophy className="w-3 h-3" /> },
@@ -2424,6 +2535,15 @@ export const ReplayStudio: React.FC = () => {
               </button>
             );
           })}
+          </div>
+          <button
+            onClick={() => setReplayDrawerOpen(false)}
+            title="Close Panel"
+            className="xl:hidden p-1.5 rounded border shrink-0 cursor-pointer"
+            style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)', color: 'var(--muted)' }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
@@ -2434,10 +2554,24 @@ export const ReplayStudio: React.FC = () => {
                 className="p-3 rounded-lg border space-y-2"
                 style={{ backgroundColor: 'var(--surface)', borderColor: pendingForCurrent ? '#facc15' : 'var(--border)' }}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-cyan-300 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    AI Replay Analyst (MCP)
+                    <TacIntelIcon className="w-3.5 h-3.5" />
+                    <span>AI Analyst</span>
+                    <InfoTip
+                      title="MCP Replay Pipeline"
+                      content={
+                        <>
+                          Decoded replays auto-queue for external AIs via{' '}
+                          <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>replay_poll_pending</code>{' '}
+                          →{' '}
+                          <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>replay_get_summary</code>{' '}
+                          →{' '}
+                          <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>replay_publish_analysis</code>{' '}
+                          (or auto-run via <code className="font-mono-tac">WT_TAC_AI_CMD</code>).
+                        </>
+                      }
+                    />
                   </span>
                   {pendingForCurrent && (
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono-tac text-[9px] font-bold">
@@ -2447,7 +2581,7 @@ export const ReplayStudio: React.FC = () => {
                 </div>
                 <input
                   type="text"
-                  placeholder="Optional question (e.g. why did I die at 1:11?)"
+                  placeholder="Ask a question (optional)…"
                   value={aiQuestion}
                   onChange={(e) => setAiQuestion(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border text-[11px] outline-none"
@@ -2460,7 +2594,7 @@ export const ReplayStudio: React.FC = () => {
                   style={{ backgroundColor: 'var(--accent)', color: '#040810' }}
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{requestingAI ? 'Queueing...' : ai ? 'Re-Analyze via MCP & Copy Prompt' : 'Queue for AI & Copy MCP Prompt'}</span>
+                  <span>{requestingAI ? 'Queueing…' : ai ? 'Re-Analyze & Copy' : 'Queue & Copy Prompt'}</span>
                 </button>
                 {lastPrompt && (
                   <button
@@ -2474,9 +2608,6 @@ export const ReplayStudio: React.FC = () => {
                     <span>Copy Prompt Again</span>
                   </button>
                 )}
-                <div className="text-[10px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  New replays auto-queue when decoded. External AIs call <code className="font-mono-tac">replay_poll_pending</code> → <code className="font-mono-tac">replay_get_summary</code> → <code className="font-mono-tac">replay_publish_analysis</code> (or auto-run via <code className="font-mono-tac">WT_TAC_AI_CMD</code>).
-                </div>
               </div>
 
               {ai ? (
@@ -2518,7 +2649,7 @@ export const ReplayStudio: React.FC = () => {
                   {ai.phases && ai.phases.length > 0 && (
                     <div className="p-3 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
                       <div className="font-bold uppercase tracking-wider text-[10px]" style={{ color: 'var(--muted)' }}>
-                        Sortie Phases (Click to Jump)
+                        Sortie Phases
                       </div>
                       {ai.phases.map((ph, i) => (
                         <button
@@ -2541,7 +2672,7 @@ export const ReplayStudio: React.FC = () => {
 
                   {ai.deathReviews && ai.deathReviews.length > 0 && (
                     <div className="p-3 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                      <div className="font-bold uppercase tracking-wider text-[10px] text-rose-400">Death Root-Cause Audits</div>
+                      <div className="font-bold uppercase tracking-wider text-[10px] text-rose-400">Death Audits</div>
                       {ai.deathReviews.map((dr, i) => (
                         <button
                           key={i}
@@ -2562,7 +2693,7 @@ export const ReplayStudio: React.FC = () => {
 
                   {ai.enemyIntel && ai.enemyIntel.length > 0 && (
                     <div className="p-3 rounded-lg border space-y-1.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                      <div className="font-bold uppercase tracking-wider text-[10px] text-fuchsia-300">Enemy MVP Counter-Intel</div>
+                      <div className="font-bold uppercase tracking-wider text-[10px] text-fuchsia-300">Enemy MVPs</div>
                       {ai.enemyIntel.map((ei, i) => (
                         <div key={i} className="p-2 rounded border space-y-0.5" style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}>
                           <div className="font-bold flex justify-between">
@@ -2578,7 +2709,7 @@ export const ReplayStudio: React.FC = () => {
 
                   {ai.nextMatchPlan && ai.nextMatchPlan.length > 0 && (
                     <div className="p-3 rounded-lg border space-y-1" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                      <div className="font-bold uppercase tracking-wider text-[10px] text-amber-300">Next Sortie Gameplan</div>
+                      <div className="font-bold uppercase tracking-wider text-[10px] text-amber-300">Next Sortie</div>
                       {ai.nextMatchPlan.map((step, i) => (
                         <div key={i} className="flex gap-1.5 text-[11px]">
                           <span className="font-mono-tac text-amber-300">{i + 1}.</span>
@@ -2589,9 +2720,12 @@ export const ReplayStudio: React.FC = () => {
                   )}
                 </>
               ) : (
-                <div className="p-4 rounded-lg border text-center text-[11px] space-y-1" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                  <div>No AI debrief published for this replay yet.</div>
-                  <div>Click <strong>Queue for AI &amp; Copy MCP Prompt</strong> above so an external AI with deep War Thunder knowledge analyzes your match and pushes custom layers directly onto the map.</div>
+                <div className="p-3 rounded-lg border flex items-center justify-center gap-1.5 text-[11px]" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                  <span>No AI debrief yet</span>
+                  <InfoTip
+                    title="AI Debrief"
+                    content="Queue this replay above so an external AI publishes structured coaching, sortie phases, death root causes, enemy counter-intel & custom map layers."
+                  />
                 </div>
               )}
 
@@ -2719,27 +2853,33 @@ export const ReplayStudio: React.FC = () => {
           {rightTab === 'layers' && (
             <div className="space-y-3">
               <div className="p-3 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                <div className="font-bold uppercase tracking-wider text-[10px] text-cyan-300">Map Reference Layers</div>
-                {[
-                  { label: '8×8 Grid & Keypads', on: showGrid, set: () => setReplayControl({ showGrid: !showGrid }) },
-                  ...(isNE
-                    ? [
-                        { label: '4K Topo Contours', on: showTopo, set: () => setReplayControl({ showTopo: !showTopo }) },
-                        { label: 'Vector Road Network', on: showRoads, set: () => setReplayControl({ showRoads: !showRoads }) },
-                        { label: 'SAM Batteries', on: showSams, set: () => setReplayControl({ showSams: !showSams }) },
-                        { label: 'Enemy Threat Rings', on: showRings, set: () => setReplayControl({ showRings: !showRings }) },
-                        { label: 'Airfields & Carriers', on: showAirfields, set: () => setReplayControl({ showAirfields: !showAirfields }) },
-                        { label: 'Bases / AEW / Ships', on: showBases, set: () => setReplayControl({ showBases: !showBases }) },
-                      ]
-                    : []),
-                ].map((item) => (
-                  <label key={item.label} className="flex items-center justify-between py-0.5 cursor-pointer">
-                    <span>{item.label}</span>
-                    <input type="checkbox" checked={item.on} onChange={item.set} className="accent-cyan-400 cursor-pointer" />
-                  </label>
-                ))}
+                <SectionHeader title="Map Reference" accentClass="text-cyan-300" />
+                <div className="space-y-0.5">
+                  {[
+                    { label: 'Grid', on: showGrid, set: () => setReplayControl({ showGrid: !showGrid }) },
+                    ...(isNE
+                      ? [
+                          { label: 'Topo Contours', on: showTopo, set: () => setReplayControl({ showTopo: !showTopo }) },
+                          { label: 'Roads', on: showRoads, set: () => setReplayControl({ showRoads: !showRoads }) },
+                          { label: 'SAM Batteries', on: showSams, set: () => setReplayControl({ showSams: !showSams }) },
+                          { label: 'Threat Rings', on: showRings, set: () => setReplayControl({ showRings: !showRings }) },
+                          { label: 'Airfields', on: showAirfields, set: () => setReplayControl({ showAirfields: !showAirfields }) },
+                          { label: 'Bases / AEW / Ships', on: showBases, set: () => setReplayControl({ showBases: !showBases }) },
+                        ]
+                      : []),
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      onClick={item.set}
+                      className="flex items-center justify-between py-1 px-1 rounded hover:bg-white/5 cursor-pointer select-none"
+                    >
+                      <span style={{ color: item.on ? 'var(--text)' : 'var(--muted)' }}>{item.label}</span>
+                      <ToggleSwitch size="xs" checked={item.on} onChange={item.set} label={item.label} />
+                    </div>
+                  ))}
+                </div>
                 {isNE && showTopo && (
-                  <div>
+                  <div className="space-y-1 pt-1">
                     <div className="flex justify-between text-[10px]" style={{ color: 'var(--muted)' }}>
                       <span>Topo Opacity</span>
                       <span className="font-mono-tac">{Math.round(topoAlpha * 100)}%</span>
@@ -2751,21 +2891,24 @@ export const ReplayStudio: React.FC = () => {
                       step={0.05}
                       value={topoAlpha}
                       onChange={(e) => setReplayControl({ topoAlpha: Number(e.target.value) })}
-                      className="w-full accent-cyan-400 cursor-pointer"
+                      className="w-full cursor-pointer"
                     />
                   </div>
                 )}
               </div>
 
               <div className="p-3 rounded-lg border space-y-2.5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                <div className="flex items-center justify-between">
-                  <span className="font-bold uppercase tracking-wider text-[10px] text-amber-300">
-                    Munitions &amp; Ballistics (MCP Synced)
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 font-mono-tac text-[9px] font-bold">
-                    {filteredBallistics.length} / {allBallistics.length}
-                  </span>
-                </div>
+                <SectionHeader
+                  title="Munitions"
+                  accentClass="text-amber-300"
+                  tipTitle="Munition Ballistics"
+                  tip="Filter 2D/3D weapon arcs by shooter/lethality or click specific missiles to isolate. Synced with MCP."
+                  right={
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 font-mono-tac text-[9px] font-bold">
+                      {filteredBallistics.length}/{allBallistics.length}
+                    </span>
+                  }
+                />
                 <div className="grid grid-cols-3 gap-1 text-[10px]">
                   {MUNITION_MODES.map((mm) => (
                     <button
@@ -2870,28 +3013,38 @@ export const ReplayStudio: React.FC = () => {
                     </div>
                   </div>
                 )}
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span>3D/2D Ballistic Trajectory Arcs</span>
-                  <input
-                    type="checkbox"
-                    checked={showBallisticArcs}
-                    onChange={() => setReplayControl({ showBallisticArcs: !showBallisticArcs })}
-                    className="accent-amber-400 cursor-pointer"
-                  />
-                </label>
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span>Missile Weapon Callout Tags</span>
-                  <input
-                    type="checkbox"
-                    checked={showMunitionLabels}
-                    onChange={() => setReplayControl({ showMunitionLabels: !showMunitionLabels })}
-                    className="accent-amber-400 cursor-pointer"
-                  />
-                </label>
+                <div className="space-y-0.5">
+                  <div
+                    onClick={() => setReplayControl({ showBallisticArcs: !showBallisticArcs })}
+                    className="flex items-center justify-between py-1 px-1 rounded hover:bg-white/5 cursor-pointer select-none"
+                  >
+                    <span style={{ color: showBallisticArcs ? 'var(--text)' : 'var(--muted)' }}>Ballistic Arcs</span>
+                    <ToggleSwitch
+                      size="xs"
+                      accent="amber"
+                      checked={showBallisticArcs}
+                      onChange={(next) => setReplayControl({ showBallisticArcs: next })}
+                      label="Ballistic Arcs"
+                    />
+                  </div>
+                  <div
+                    onClick={() => setReplayControl({ showMunitionLabels: !showMunitionLabels })}
+                    className="flex items-center justify-between py-1 px-1 rounded hover:bg-white/5 cursor-pointer select-none"
+                  >
+                    <span style={{ color: showMunitionLabels ? 'var(--text)' : 'var(--muted)' }}>Weapon Tags</span>
+                    <ToggleSwitch
+                      size="xs"
+                      accent="amber"
+                      checked={showMunitionLabels}
+                      onChange={(next) => setReplayControl({ showMunitionLabels: next })}
+                      label="Weapon Tags"
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="p-3 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                <div className="font-bold uppercase tracking-wider text-[10px] text-amber-300">Tracks, Vectors &amp; Labels</div>
+                <SectionHeader title="Tracks & Labels" accentClass="text-amber-300" />
                 <div className="grid grid-cols-4 gap-1 text-[10px]">
                   {LABEL_MODES.map((m) => (
                     <button
@@ -2924,28 +3077,52 @@ export const ReplayStudio: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                {[
-                  { label: 'Movement Vectors', on: showVectors, set: () => setReplayControl({ showVectors: !showVectors }) },
-                  { label: 'Kill Vectors & BVR Ranges', on: showKills, set: () => setReplayControl({ showKills: !showKills }) },
-                  { label: 'Nuke Bursts', on: showNukes, set: () => setReplayControl({ showNukes: !showNukes }) },
-                  { label: 'Ordnance Launches', on: rc.showOrdnance, set: () => setReplayControl({ showOrdnance: !rc.showOrdnance }) },
-                  { label: 'Furball Hotspots', on: rc.showHotspots, set: () => setReplayControl({ showHotspots: !rc.showHotspots }) },
-                ].map((item) => (
-                  <label key={item.label} className="flex items-center justify-between py-0.5 cursor-pointer">
-                    <span>{item.label}</span>
-                    <input type="checkbox" checked={item.on} onChange={item.set} className="accent-cyan-400 cursor-pointer" />
-                  </label>
-                ))}
+                <div className="space-y-0.5">
+                  {[
+                    { label: 'Movement Vectors', on: showVectors, set: () => setReplayControl({ showVectors: !showVectors }) },
+                    { label: 'Kill Vectors', on: showKills, set: () => setReplayControl({ showKills: !showKills }) },
+                    { label: 'Nuke Bursts', on: showNukes, set: () => setReplayControl({ showNukes: !showNukes }) },
+                    { label: 'Ordnance', on: rc.showOrdnance, set: () => setReplayControl({ showOrdnance: !rc.showOrdnance }) },
+                    { label: 'Hotspots', on: rc.showHotspots, set: () => setReplayControl({ showHotspots: !rc.showHotspots }) },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      onClick={item.set}
+                      className="flex items-center justify-between py-1 px-1 rounded hover:bg-white/5 cursor-pointer select-none"
+                    >
+                      <span style={{ color: item.on ? 'var(--text)' : 'var(--muted)' }}>{item.label}</span>
+                      <ToggleSwitch size="xs" checked={item.on} onChange={item.set} label={item.label} />
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <div className="p-3 rounded-lg border space-y-2" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                <div className="flex items-center justify-between">
-                  <span className="font-bold uppercase tracking-wider text-[10px] text-emerald-300">MCP Replay Layers ({replayLayerList.length})</span>
-                  <input type="checkbox" checked={showAiLayers} onChange={() => setReplayControl({ showAiLayers: !showAiLayers })} className="accent-cyan-400 cursor-pointer" />
-                </div>
+                <SectionHeader
+                  title="AI Overlays"
+                  count={replayLayerList.length}
+                  accentClass="text-emerald-300"
+                  tipTitle="MCP Replay Layers"
+                  tip={
+                    <>
+                      Attach custom layers via{' '}
+                      <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>replay_publish_analysis</code>{' '}
+                      or{' '}
+                      <code className="font-mono-tac" style={{ color: 'var(--accent)' }}>map_upsert_layer</code>.
+                    </>
+                  }
+                  right={
+                    <ToggleSwitch
+                      size="xs"
+                      checked={showAiLayers}
+                      onChange={(next) => setReplayControl({ showAiLayers: next })}
+                      label="Toggle AI Overlays"
+                    />
+                  }
+                />
                 {replayLayerList.length === 0 ? (
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                    No AI overlays attached to this replay yet. Publish via <code className="font-mono-tac">replay_publish_analysis</code> or <code className="font-mono-tac">map_upsert_layer</code>.
+                    None active
                   </div>
                 ) : (
                   replayLayerList.map((l) => (
@@ -2977,15 +3154,17 @@ export const ReplayStudio: React.FC = () => {
                 )}
               </div>
               {activeMatch.clientNotes?.length > 0 && (
-                <div className="p-3 rounded-lg border space-y-1" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-                  <div className="font-bold uppercase tracking-wider text-[10px] flex items-center gap-1 text-amber-300">
+                <details className="p-2.5 rounded-lg border" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+                  <summary className="font-bold uppercase tracking-wider text-[10px] flex items-center gap-1.5 text-amber-300 cursor-pointer select-none">
                     <ShieldAlert className="w-3 h-3" />
-                    Client Replay Notes
+                    <span>Replay Notes ({activeMatch.clientNotes.length})</span>
+                  </summary>
+                  <div className="space-y-1 mt-2">
+                    {activeMatch.clientNotes.map((n, i) => (
+                      <div key={i} className="text-[10px] leading-snug" style={{ color: 'var(--muted)' }}>• {n}</div>
+                    ))}
                   </div>
-                  {activeMatch.clientNotes.map((n, i) => (
-                    <div key={i} className="text-[10px] text-slate-400 leading-snug">• {n}</div>
-                  ))}
-                </div>
+                </details>
               )}
             </div>
           )}

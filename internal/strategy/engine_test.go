@@ -81,6 +81,28 @@ func TestLoadAllMapsAndUnitSpecs(t *testing.T) {
 			if len(b.Airfields) < 10 {
 				t.Errorf("%s (mirror=%v): expected >=10 Airfields, got %d", mapID, mirror, len(b.Airfields))
 			}
+			for _, af := range b.Airfields {
+				if af.IsCarrier {
+					continue
+				}
+				if len(af.Subs) != 6 {
+					t.Errorf("%s (mirror=%v) Airfield %s: expected 6 SPAA subs, got %d", mapID, mirror, af.ID, len(af.Subs))
+				} else if af.Subs[0].RangeKm < 28 {
+					t.Errorf("%s (mirror=%v) Airfield %s: expected >=28 km long-range AA first, got %+v", mapID, mirror, af.ID, af.Subs[0])
+				}
+				if af.AADesc == "" || af.AADesc == "None" {
+					t.Errorf("%s (mirror=%v) Airfield %s: expected non-empty AADesc, got %q", mapID, mirror, af.ID, af.AADesc)
+				}
+			}
+			basesWithSubs := 0
+			for _, base := range b.Bases {
+				if len(base.Subs) > 0 {
+					basesWithSubs++
+				}
+			}
+			if basesWithSubs == 0 {
+				t.Errorf("%s (mirror=%v): expected bases to have SPAA subs", mapID, mirror)
+			}
 			if len(b.Convoys) == 0 {
 				t.Errorf("%s (mirror=%v): expected non-empty Convoys", mapID, mirror)
 			}
