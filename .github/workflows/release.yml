@@ -7,12 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version without leading v (e.g. 1.2.0)'
+        description: 'Version without leading v (e.g. 1.3.0)'
         required: false
-        default: '1.2.0'
+        default: '1.3.0'
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-web:
@@ -28,7 +30,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
             VER="${TAG#v}"
           else
-            VER="${{ github.event.inputs.version || '1.2.0' }}"
+            VER="${{ github.event.inputs.version || '1.3.0' }}"
             TAG="v${VER}"
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
@@ -38,11 +40,14 @@ jobs:
           node-version: '20'
           cache: 'npm'
           cache-dependency-path: web/package-lock.json
-      - name: Build embedded React/Three.js UI
+      - name: Run frontend i18n & unit tests
         working-directory: web
         run: |
           npm ci
-          npm run build
+          npm test
+      - name: Build embedded React/Three.js UI
+        working-directory: web
+        run: npm run build
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -60,6 +65,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
+      - name: Stamp release version into Windows PE metadata
+        run: |
+          $ver = "${{ needs.build-web.outputs.version }}"
+          $raw = Get-Content packaging/windows/winres.json -Raw
+          $raw = $raw -replace '"version":\s*"[^"]+"', """version"": ""$ver.0"""
+          $raw = $raw -replace '"file_version":\s*"[^"]+"', """file_version"": ""$ver.0"""
+          $raw = $raw -replace '"product_version":\s*"[^"]+"', """product_version"": ""$ver.0"""
+          $raw = $raw -replace '"ProductVersion":\s*"[^"]+"', """ProductVersion"": ""$ver"""
+          Set-Content packaging/windows/winres.json $raw -Encoding UTF8
       - name: Build Windows icon & DPI manifest resource
         run: |
           go run github.com/tc-hib/go-winres@latest make --in packaging/windows/winres.json --out cmd/wt-tac/rsrc --arch amd64
@@ -75,21 +89,104 @@ jobs:
           $ld = "-s -w -H=windowsgui -X github.com/wttac/wt-tac/internal/version.Version=$ver -X github.com/wttac/wt-tac/internal/version.Commit=$sha -X github.com/wttac/wt-tac/internal/version.BuildDate=$date"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           go build -ldflags="$ld" -o dist/wt-tac.exe ./cmd/wt-tac
-          Copy-Item dist/wt-tac.exe dist/wt-tac-windows-amd64.exe
+
+      # --- Optional Signing Hook A: Microsoft Artifact Signing (sign app binary BEFORE Inno Setup wraps it) ---
+      - name: Sign wt-tac.exe via Microsoft Artifact Signing
+        if: ${{ vars.SIGNING_PROVIDER == 'azure' }}
+        uses: azure/artifact-signing-action@v1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          artifact-signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          files-folder: dist
+          files-folder-filter: wt-tac.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # --- Optional Signing Hook B (Stage 1): SignPath Foundation OSS (sign app binary BEFORE Inno Setup) ---
+      - name: Upload unsigned wt-tac.exe for SignPath
+        id: upload-unsigned-bin
+        if: ${{ vars.SIGNING_PROVIDER == 'signpath' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-wt-tac-exe
+          path: dist/wt-tac.exe
+          retention-days: 1
+
+      - name: Sign wt-tac.exe via SignPath Foundation
+        if: ${{ vars.SIGNING_PROVIDER == 'signpath' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'wt-tac' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-bin.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+
+      - name: Copy standalone Windows binary
+        run: Copy-Item dist/wt-tac.exe dist/wt-tac-windows-amd64.exe -Force
+
       - name: Compile Inno Setup installer (WT-TAC-Setup.exe)
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
         with:
           path: packaging/windows/wt-tac.iss
           options: /DMyAppVersion=${{ needs.build-web.outputs.version }}
-      - name: Package portable Windows ZIP
+
+      # --- Optional Signing Hook A (Stage 2): Microsoft Artifact Signing for Installer ---
+      - name: Sign WT-TAC-Setup.exe via Microsoft Artifact Signing
+        if: ${{ vars.SIGNING_PROVIDER == 'azure' }}
+        uses: azure/artifact-signing-action@v1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          artifact-signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          files-folder: dist
+          files-folder-filter: WT-TAC-Setup-*.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # --- Optional Signing Hook B (Stage 2): SignPath Foundation OSS for Installer ---
+      - name: Upload unsigned installer for SignPath
+        id: upload-unsigned-setup
+        if: ${{ vars.SIGNING_PROVIDER == 'signpath' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-wt-tac-setup
+          path: dist/WT-TAC-Setup-*.exe
+          retention-days: 1
+
+      - name: Sign WT-TAC-Setup.exe via SignPath Foundation
+        if: ${{ vars.SIGNING_PROVIDER == 'signpath' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'wt-tac' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+
+      - name: Package portable Windows ZIP (no .bat needed — double-click wt-tac.exe)
         run: |
           $ver = "${{ needs.build-web.outputs.version }}"
           $stage = "build/wt-tac-v$ver-windows-amd64"
           New-Item -ItemType Directory -Force -Path "$stage/dist" | Out-Null
           Copy-Item dist/wt-tac.exe "$stage/dist/wt-tac.exe"
           Copy-Item -Recurse assets "$stage/assets"
-          Copy-Item setup-windows.bat, README.md "$stage/"
+          Copy-Item LICENSE, README.md "$stage/"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/wt-tac-v$ver-windows-amd64.zip" -Force
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-artifacts
@@ -110,6 +207,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
+      - name: Run Go test suite
+        run: go test -count=1 ./internal/...
       - name: Install WebKit2GTK & GTK3 dev headers
         run: |
           sudo apt-get update
@@ -144,7 +243,7 @@ jobs:
           mkdir -p "$STAGE/dist"
           cp dist/wt-tac-linux-amd64 "$STAGE/dist/wt-tac-linux-amd64"
           cp -a assets "$STAGE/assets"
-          cp setup-linux.sh README.md "$STAGE/"
+          cp setup-linux.sh LICENSE README.md "$STAGE/"
           chmod +x "$STAGE/setup-linux.sh"
           tar -czf "dist/wt-tac-v${VER}-linux-amd64.tar.gz" -C build "wt-tac-v${VER}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -175,6 +274,10 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Generate GitHub Build Provenance Attestations (SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release-assets/*'
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.build-web.outputs.tag }}

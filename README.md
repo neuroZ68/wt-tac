@@ -4,18 +4,16 @@
 
 ### War Thunder AWACS Tactical Map, Ace Combat × Tacview 3D Replay Studio & Full-Power MCP Server
 
-[![Go 1.25+](https://img.shields.io/badge/Go-1.25%2B%20Zero%20CGO-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Release](https://img.shields.io/github/v/release/neuroZ68/wt-tac?style=flat-square&color=10B981&label=Download)](https://github.com/neuroZ68/wt-tac/releases/latest)
-[![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Nuclear%20Escalation%20S300%20Guide-FF0000?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/iwPNuGbS6sw)
-[![Platforms](https://img.shields.io/badge/Desktop-Windows%20WebView2%20%2B%20Linux%20WebKitGTK%20%2B%20iPad%20PWA-6366F1?style=flat-square)](#download--install)
-[![Auto-Update](https://img.shields.io/badge/Updates-SHA--256%20Verified%20In--App-10B981?style=flat-square)](#download--install)
-[![Safety](https://img.shields.io/badge/EAC%20%2F%20BattlEye-100%25%20Read--Only-38BDF8?style=flat-square)](#)
-[![React + Three.js](https://img.shields.io/badge/Frontend-React%20%2B%20Three.js-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![YouTube Guide](https://img.shields.io/badge/YouTube-Nuclear%20Escalation%20S300%20Guide-FF0000?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/iwvPNuGbS6w)
+[![Platforms](https://img.shields.io/badge/Desktop-Windows%20%2B%20Linux%20%2B%20iPad%20QR-6366F1?style=flat-square)](#download--install)
+[![Safety](https://img.shields.io/badge/EAC%20%2F%20BattlEye-100%25%20Read--Only-38BDF8?style=flat-square)](#security--verification)
+[![License](https://img.shields.io/badge/License-Apache%202.0-F59E0B?style=flat-square)](LICENSE)
+[![Languages](https://img.shields.io/badge/UI-EN%20%7C%20%E4%B8%AD%E6%96%87%20%7C%20RU%20%7C%20ES%20%7C%20FR-10B981?style=flat-square)](#interface-language)
 [![MCP Server](https://img.shields.io/badge/MCP-26%20Tools%20%7C%20HTTP%20%2B%20STDIO-10B981?style=flat-square)](https://modelcontextprotocol.io/)
-[![War Thunder 2.63+](https://img.shields.io/badge/War%20Thunder-2.63%2B%20WRPL%2FECS-F59E0B?style=flat-square)](#)
 [![Live 8111](https://img.shields.io/badge/Live%20Telemetry-127.0.0.1%3A8111-38BDF8?style=flat-square)](#live-1270018111-awacs-mode)
 
-**Single-binary Windows & Linux suite (`wt-tac`)** that turns local War Thunder `.wrpl` replays, 4K Nuclear Escalation tactical maps, 16-bit terrain elevation heightmaps, and official read-only `127.0.0.1:8111` telemetry into an interactive 2D/3D air combat debriefing and mission-planning studio — directly controllable by **Antigravity**, **Claude Code**, and **OpenAI Codex** over **MCP**.
+**Free, open-source native desktop app for Windows & Linux (plus 1-click iPad / phone QR companion)** that turns local War Thunder `.wrpl` replays, 4K Nuclear Escalation tactical maps, 16-bit terrain elevation heightmaps, and official read-only `127.0.0.1:8111` telemetry into an interactive 2D/3D AWACS tactical studio — controllable by **Antigravity**, **Claude Code**, and **OpenAI Codex** over **MCP**.
 
 <br/>
 
@@ -27,19 +25,77 @@
 
 ---
 
-## Video Walkthrough: Dominate War Thunder Nuclear Escalation (5/5 S300 Sites in 5 Min)
+## Video Walkthrough: Wipe All 5 S300 Sites in 5 Minutes
 
 <div align="center">
 
-[![How to Kill Every S300 in War Thunder Nuclear Escalation — WT-TAC Guide](https://img.youtube.com/vi/iwPNuGbS6sw/maxresdefault.jpg)](https://youtu.be/iwPNuGbS6sw)
+[![How to Kill Every S300 in War Thunder Nuclear Escalation — WT-TAC Guide](https://img.youtube.com/vi/iwvPNuGbS6w/maxresdefault.jpg)](https://youtu.be/iwvPNuGbS6w)
 
-**[Watch on YouTube: How to Kill Every S300 (S-300) in War Thunder Nuclear Escalation with WT-TAC (5:30)](https://youtu.be/iwPNuGbS6sw)**
+**[Watch on YouTube: How to Kill Every S300 (S-300) in War Thunder Nuclear Escalation with WT-TAC (5:30)](https://youtu.be/iwvPNuGbS6w)**
 
 </div>
 
 - **Live Guided POI Demo (PC + iPad):** Drop a yellow Target Point, slave your POI, left-click drag while watching WT-TAC walk your POI into the green blast ring, and right-click to assign JSOWs.
 - **3-Step Air Dominance Blueprint:** Wipe all 5 enemy `S300` / `S-300` / `SAMP-T` batteries in your first 2 sorties, knock out enemy `AEW` radars so enemy fighters lose long-range early warning, and clear `Buk` / `Type 03` sites to control high altitude with `AMRAAM`s.
 - **100% Read-Only & ToS-Safe:** Reads War Thunder's official built-in `localhost:8111` browser map API on **Windows, Linux, and iPad** (1-click QR sync).
+
+---
+
+## Download & Install
+
+Grab the latest release from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** — no terminal, no `.bat` scripts, and no Go/Node setup required.
+
+### Windows 10 / 11 (3 Steps — Recommended)
+
+1. Go to **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** and download **`WT-TAC-Setup-1.3.0-windows-amd64.exe`**.
+2. **Double-click the installer** and click **Next → Install** *(no admin required; creates a Desktop & Start Menu shortcut and registers a clean Windows uninstaller)*.
+3. **Launch WT-TAC** from your Desktop or Start Menu — it opens as a native dark-mode app and automatically connects to War Thunder whenever you join a match.
+   - *Prefer a browser tab?* Use **WT-TAC (Web Browser Mode)** in your Start Menu or click **Browser** inside the app.
+   - *Prefer no install?* Download `wt-tac-v1.3.0-windows-amd64.zip`, extract it, and double-click `dist\wt-tac.exe`.
+
+> **About Windows SmartScreen:** Every release binary is compiled strictly from public source on GitHub's runners and includes cryptographic **GitHub Build Provenance Attestations** + `SHA256SUMS.txt` (see [Security & Verification](#security--verification)). While our open-source Authenticode signing certificate is being onboarded, Windows SmartScreen may show *"Windows protected your PC"* on brand-new releases — click **More info → Run anyway** only after verifying the file came from `https://github.com/neuroZ68/wt-tac/releases`.
+
+### iPad / Phone Companion (Same Wi-Fi — 3 Steps)
+
+1. Start **WT-TAC** on your Windows or Linux PC.
+2. Click **`Mobile`** in the **top-right corner** of the WT-TAC window.
+3. Click **`Allow LAN`** (1-click firewall prompt for Private Wi-Fi port `8787`), then **scan the QR code** with your iPad or phone camera *(tap Share → **Add to Home Screen** on iPad for full-screen PWA mode)*.
+
+### Linux / Steam Deck
+
+#### One-Line AppImage Installer (Any Distro — No `sudo`)
+```bash
+curl -fsSL https://raw.githubusercontent.com/neuroZ68/wt-tac/main/scripts/install-linux.sh | bash
+```
+Downloads the latest AppImage, verifies its `SHA-256` checksum, adds **WT-TAC** to your app menu, and launches immediately.
+
+#### Native Distro Packages (Installs `/usr/bin/wt-tac`, App Icon & 4K Maps)
+| Distribution | Package on [Releases](https://github.com/neuroZ68/wt-tac/releases/latest) | Install Command |
+| :--- | :--- | :--- |
+| **Debian / Ubuntu / Mint / Pop!_OS** | `wt-tac_1.3.0-1_amd64.deb` | `sudo apt install ./wt-tac_1.3.0-1_amd64.deb` |
+| **Fedora / RHEL / Bazzite** | `wt-tac-1.3.0-1.x86_64.rpm` | `sudo dnf install ./wt-tac-1.3.0-1.x86_64.rpm` |
+| **Arch / SteamOS / Manjaro** | `wt-tac-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./wt-tac-1.3.0-1-x86_64.pkg.tar.zst` |
+| **Portable Tarball (No Root)** | `wt-tac-v1.3.0-linux-amd64.tar.gz` | Extract → `bash setup-linux.sh` |
+
+### Built-In Automatic Updates
+WT-TAC checks GitHub Releases on startup. When a new version ships, click the pulsing green **`vX.Y.Z`** pill in the top bar → **Update & Restart**. Every download is verified against `SHA256SUMS.txt` before updating.
+
+---
+
+## Security & Verification
+
+WT-TAC is licensed under the **[Apache License 2.0](LICENSE)** and is **100% read-only & EAC / BattlEye safe**:
+- **Zero injection / zero memory reading:** Only reads local `.wrpl` replays and Gaijin's official built-in `http://127.0.0.1:8111` browser map API (exact same official endpoint as WTRTI).
+- **Reproducible CI builds:** Every official binary on GitHub Releases is built exclusively on GitHub-hosted runners from public commits (never uploaded from a local machine).
+- **Verify any release cryptographically:**
+  ```powershell
+  # 1. Verify GitHub Build Provenance Attestation (requires GitHub CLI)
+  gh attestation verify .\WT-TAC-Setup-1.3.0-windows-amd64.exe --repo neuroZ68/wt-tac
+
+  # 2. Verify SHA-256 hash against SHA256SUMS.txt on the release page
+  Get-FileHash .\WT-TAC-Setup-1.3.0-windows-amd64.exe -Algorithm SHA256
+  ```
+- See **[SECURITY.md](SECURITY.md)** for full verification steps and our Windows code-signing pipeline (SignPath Foundation OSS & Microsoft Artifact Signing).
 
 ---
 
@@ -79,12 +135,12 @@ New replays auto-queue when decoded so any external AI agent (Antigravity, Claud
 
 ### 3. 4K Nuclear Escalation Tactical Map, 16-bit Radar LOS & AI Mission Planning
 
-Covers all 4 Nuclear Escalation theaters in **Standard & Mirror** layouts (`Southeastern City`, `Archipelago`, `Kamchatka`, `Northern Islands`) with 4K satellite/topo tiles, vector roads, SAM sub-unit blueprints (`L/T/S/C` deep pad zoom), AEW orbits, ship lanes, and Coastal ASM batteries.
+Covers all 4 Nuclear Escalation theaters in **Standard & Mirror** layouts (`Southeastern City`, `Archipelago`, `Kamchatka`, `Northern Islands`) with 4K satellite/topo tiles, vector roads, SAM sub-unit blueprints (`L/T/S/C` deep pad zoom), airfield AA batteries, AEW orbits, ship lanes, and Coastal ASM batteries.
 
 ![WT-TAC 4K Tactical Map & Terrain-Masked Radar LOS](docs/screenshots/tactical-map-los.png)
 
 - **Real-Time `128×128` Terrain-Masked Radar LOS:** Instant altitude-aware (`100m`, `500m`, `1.5k`, `3k`, `6k`) radar coverage overlay distinguishing `SHORAD`, `LR-SAM`, `Ship`, and `Multi-SAM` zones vs. terrain-masked valleys.
-- **BR `9.7+` Aircraft Context Catalog:** Select any modern fighter/striker (`F-15EX`, `F/A-18F`, `Su-30SM2`, `J-16`, `Rafale`, etc.) to inspect verified ordnance capabilities and Air RB / NE playbooks.
+- **BR `9.7+` Aircraft Context Catalog:** Select any modern fighter/striker (`F-35A`, `F-15EX`, `F/A-18F`, `Su-30SM2`, `J-16`, `Rafale`, etc.) to inspect verified ordnance capabilities and Air RB / NE playbooks.
 - **AI-First Route Authoring:** External AI agents audit terrain ridges and SAM LOS via MCP (`ne_get_map_intel`, `ne_audit_threat_los`) and publish precision ingress/launch/egress routes via `map_publish_route`.
 
 ---
@@ -106,93 +162,26 @@ Automatically aggregates every decoded Nuclear Escalation and Air RB `.wrpl` mat
 When War Thunder is running, WT-TAC polls the game's official read-only localhost telemetry API (`/state`, `/indicators`, `/map_info.json`, `/map_obj.json`, `/map.img`, `/hudmsg`) every `250 ms`:
 - **Debounced Map / Mirror / Team Auto-Sync:** Automatically locks onto the active map, Standard/Mirror orientation, and REDFOR/BLUFOR side (via airfields + `/indicators` aircraft type, with loading-screen stability and automatic `live_wt` fallback for Air RB maps).
 - **Live Enemy SAM Liveness Tracker (`/hudmsg` + blip-vanish attribution):** Tracks `HOT`, `LIVE`, `DMG`, and `DEAD` status per enemy SAM site with component attrition (`RDR`/`TEL`/`COV`) and a toggleable floating SAM Liveness Board.
-- **Precision POI Guidance Mode (Right-Click SAM → `Guide Accurate POI`):** Reads your live `8111` `point_of_interest` crosshair, queues both radars first (`RDR 1` → `RDR 2` → `TELs` → `COVs`), progressively auto-zooms up to `320×`, draws true-scale weapon splash rings (`JSOW`, `Cluster`, `SDB`, `JDAM`, `Kh-38/59`, `FAB-1500/3000`, `ARM`) + directional nudge vectors, and flashes **`KILL SOLUTION`** with an optional lock tone.
+- **Precision POI Guidance Mode (Right-Click any SAM, AEW, Airfield AA, or Base AA → `Guide POI`):** Reads your live `8111` `point_of_interest` crosshair, queues both radars first (`RDR 1` → `RDR 2` → `TELs` → `COVs`), progressively auto-zooms up to `320×`, draws true-scale weapon splash rings (`JSOW`, `Cluster`, `SDB`, `JDAM`, `Kh-38/59`, `FAB-1500/3000`, `ARM`) + directional nudge vectors, and flashes **`KILL SOLUTION`** with an optional lock tone.
 - **Customizable Symbology:** Renders bespoke military unit symbols (enemy/friendly aircraft with live movement vectors, AA/SAM, warehouses, strongholds, ships, armor) and ownship range rings — colors, shapes, and vector lengths are also customizable live via MCP `ui_configure`.
 
 ---
 
-## Download & Install
-
-> **100% Read-Only & EAC / BattlEye Safe:** WT-TAC never injects into War Thunder, never touches game memory, and only reads local `.wrpl` replay files + Gaijin's official `127.0.0.1:8111` localhost telemetry API.
-
-Grab the latest build from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** — launches directly as a **native dark-mode desktop app** (no browser tab required, and **Open in Browser** / `--web` is always one click away):
-
-| Platform | Best Download | How to Install |
-| :--- | :--- | :--- |
-| **Windows 10/11** | **`WT-TAC-Setup-1.2.0-windows-amd64.exe`** | Double-click installer → Done! Auto-updates in-app. |
-| **Windows Portable** | `wt-tac-v1.2.0-windows-amd64.zip` | Extract → double-click `wt-tac.exe` (or `setup-windows.bat`). |
-| **Linux / Steam Deck (Any Distro)** | **`WT-TAC-v1.2.0-x86_64.AppImage`** | Run 1-liner below or mark executable & double-click. |
-| **Debian / Ubuntu / Mint / Pop!_OS** | `wt-tac_1.2.0_amd64.deb` | `sudo apt install ./wt-tac_1.2.0_amd64.deb` |
-| **Fedora / RHEL / Bazzite** | `wt-tac-1.2.0-1.x86_64.rpm` | `sudo dnf install ./wt-tac-1.2.0-1.x86_64.rpm` |
-| **Arch / SteamOS / Manjaro** | `wt-tac-1.2.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./wt-tac-1.2.0-1-x86_64.pkg.tar.zst` |
-| **iPad / Phone (Same Wi-Fi)** | Built-in Web App (PWA) | Click **iPad & MCP** in the app → scan QR code → *Add to Home Screen*. |
-
-### Linux / Steam Deck One-Line Installer
-```bash
-curl -fsSL https://raw.githubusercontent.com/neuroZ68/wt-tac/main/scripts/install-linux.sh | bash
-```
-Downloads the latest AppImage, verifies its `SHA-256` checksum, adds **WT-TAC** to your app menu, and launches immediately (no `sudo` required).
-
-### Built-In Auto-Updates & One-Click iPad LAN Setup
-- **Automatic In-App Updates:** Checks GitHub Releases in the background on startup. When a new version ships, click the pulsing green **`vX.Y.Z`** pill in the top bar → **Update & Restart** (every download is SHA-256 verified against `SHA256SUMS.txt` before replacing anything).
-- **One-Click iPad / LAN Access:** Open **iPad & MCP** in the top bar → click **Enable iPad / LAN Access (1-Click)** (triggers a single standard Windows UAC or Linux PolicyKit prompt to open port `8787` on Private Wi-Fi only — zero PowerShell typing), then scan the QR code with your iPad camera.
-- **Native Desktop OR Web Page:** Double-clicking `wt-tac.exe` (or **WT-TAC** in your Linux app menu) opens the native software window. Prefer a browser tab? Run `wt-tac serve --web` or click **Browser** inside the app.
-
-### One-Click Setup (Legacy ZIP Archives)
-
-No Go or Node.js required on `x86_64` — download the pre-packaged archive from **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** *(or click **Code → Download ZIP**)*, extract the folder, and run your OS launcher:
-
-- **Windows:** `wt-tac-v1.1.0-windows-amd64.zip` → extract → double-click **`setup-windows.bat`**
-- **Debian / Ubuntu / Mint / Pop!_OS (`.deb`):** `wt-tac_1.1.0_amd64.deb` → `sudo apt install ./wt-tac_1.1.0_amd64.deb` → `wt-tac serve`
-- **Fedora / RHEL / openSUSE / Bazzite (`.rpm`):** `wt-tac-1.1.0-1.x86_64.rpm` → `sudo dnf install ./wt-tac-1.1.0-1.x86_64.rpm` → `wt-tac serve`
-- **Arch Linux / SteamOS / Manjaro (`.pkg.tar.zst`):** `wt-tac-1.1.0-1-x86_64.pkg.tar.zst` → `sudo pacman -U ./wt-tac-1.1.0-1-x86_64.pkg.tar.zst` → `wt-tac serve`
-- **Portable Linux / Steam Deck (No Root):** `wt-tac-v1.1.0-linux-amd64.tar.gz` → extract → `bash setup-linux.sh`
-
-### Windows (One-Click)
-1. Extract `wt-tac-v1.1.0-windows-amd64.zip` *(or `wt-tac-main.zip`)*.
-2. **Double-click `setup-windows.bat`** in the extracted folder.
-   - Automatically verifies `dist\wt-tac.exe`, creates a **`WT-TAC`** Desktop shortcut, scans your War Thunder `Replays` folders, starts the local HTTP/WS/MCP server on port `8787`, and opens `http://127.0.0.1:8787` in your browser.
-
-### Linux / Steam Deck
-
-#### Native System Package (Recommended — installs `/usr/bin/wt-tac`, icon, desktop entry & 4K maps)
-```bash
-# Debian / Ubuntu / Linux Mint / Pop!_OS
-sudo apt install ./wt-tac_1.1.0_amd64.deb
-wt-tac serve
-
-# Fedora / RHEL / openSUSE / Bazzite
-sudo dnf install ./wt-tac-1.1.0-1.x86_64.rpm
-wt-tac serve
-
-# Arch Linux / SteamOS / Manjaro
-sudo pacman -U ./wt-tac-1.1.0-1-x86_64.pkg.tar.zst
-wt-tac serve
-```
-All native packages install assets to `/usr/share/wt-tac/assets/nt-map` (auto-discovered by `wt-tac`) and add **WT-TAC** to your app menu.
-
-#### Portable Tarball (No Root Required)
-1. Extract `wt-tac-v1.1.0-linux-amd64.tar.gz` *(or `wt-tac-main.zip`)*.
-2. Run **`bash setup-linux.sh`** inside the extracted folder *(or double-click `setup-linux.sh` → Run in Terminal)*:
-   ```bash
-   bash setup-linux.sh
-   ```
-   - Automatically marks `dist/wt-tac-linux-amd64` executable (or auto-compiles via Go on ARM64), installs a user-local `~/.local/bin/wt-tac` command and `~/.local/share/applications/wt-tac.desktop` app launcher (**no `sudo` required**), scans Native / Steam / Flatpak / Snap / Proton (`compatdata/236390`) War Thunder replay folders, starts port `8787`, and opens `http://127.0.0.1:8787` via `xdg-open`.
-
-### CLI Quick Commands
+## CLI Quick Commands
 
 ```powershell
-# Windows (PowerShell)
-.\dist\wt-tac.exe serve               # Start UI + HTTP MCP server on http://127.0.0.1:8787
-.\dist\wt-tac.exe scan                # Scan & classify discovered .wrpl replays
-.\dist\wt-tac.exe analyze latest_ne   # Terminal debrief on newest Nuclear Escalation replay
-.\dist\wt-tac.exe analyze latest_arb  # Terminal debrief on newest Air RB replay
-.\dist\wt-tac.exe setup-mcp           # Print exact Antigravity / Claude Code / Codex MCP config
-.\dist\wt-tac.exe sync-assets         # Refresh 4K Nuclear Escalation map assets from upstream
+# Windows (PowerShell — from install folder or portable extract)
+wt-tac.exe serve               # Start native desktop app + HTTP MCP server on http://127.0.0.1:8787
+wt-tac.exe serve --web         # Start in your default web browser instead of native window
+wt-tac.exe scan                # Scan & classify discovered .wrpl replays
+wt-tac.exe analyze latest_ne   # Terminal debrief on newest Nuclear Escalation replay
+wt-tac.exe analyze latest_arb  # Terminal debrief on newest Air RB replay
+wt-tac.exe setup-mcp           # Print exact Antigravity / Claude Code / Codex MCP config
+wt-tac.exe sync-assets         # Refresh 4K Nuclear Escalation map assets from upstream
 ```
 
 ```bash
-# Linux (after running setup-linux.sh, or directly via ./dist/wt-tac-linux-amd64)
+# Linux (after running install-linux.sh or installing .deb/.rpm/.pkg.tar.zst)
 wt-tac serve
 wt-tac scan
 wt-tac analyze latest_ne
@@ -249,18 +238,19 @@ url = "http://127.0.0.1:8787/mcp"
 
 ## Building From Source
 
-Requires **Go 1.25+** and **Node.js 20+**:
+Requires **Go 1.26+** and **Node.js 20+**:
 
 ```powershell
-# 1. Build the embedded React + TypeScript + Three.js web app
+# 1. Test and build the embedded React + TypeScript + Three.js web app
 cd web
 npm ci
+npm test
 npm run build
 cd ..
 
 # 2. Build standalone zero-CGO executables (embeds web/dist/)
 $env:CGO_ENABLED = "0"
-go build -ldflags="-s -w" -o dist/wt-tac.exe ./cmd/wt-tac
+go build -ldflags="-s -w -H=windowsgui" -o dist/wt-tac.exe ./cmd/wt-tac
 
 # Or cross-compile for Linux amd64 (from Windows or Linux):
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/wt-tac-linux-amd64 ./cmd/wt-tac
@@ -275,24 +265,28 @@ go test -count=1 ./internal/...
 
 ```text
 wt-tac/
-├── setup-windows.bat        # One-click Windows ZIP setup, Desktop shortcut & launcher
-├── setup-linux.sh           # One-click Linux/Steam Deck ZIP setup, ~/.local/bin + .desktop launcher
-├── dist/
-│   ├── wt-tac.exe           # Prebuilt Windows amd64 standalone executable (zero CGO)
-│   └── wt-tac-linux-amd64   # Prebuilt Linux amd64 standalone binary (zero CGO)
-├── cmd/wt-tac/              # CLI entry point (serve, mcp, scan, analyze, setup-mcp, sync-assets)
+├── LICENSE                      # Apache License 2.0
+├── SECURITY.md                  # Verification, Build Provenance & Windows Code Signing policy
+├── .github/workflows/           # Automated GitHub Actions release, signing hooks & SLSA attestations
+├── packaging/
+│   ├── windows/                 # Inno Setup 6 installer (wt-tac.iss) & PE metadata (winres.json)
+│   └── linux/                   # AppImage builder & nFPM (.deb, .rpm, .pkg.tar.zst) packaging
+├── scripts/install-linux.sh     # One-line SHA-256 verified Linux / Steam Deck AppImage installer
+├── cmd/wt-tac/                  # Entry point (native desktop, --web, mcp, scan, analyze, setup-mcp)
 ├── internal/
-│   ├── decoder/             # Pure-Go WRPL/ECS replay decoder, pylon loadout parser, trends & AI packet builder
-│   ├── discovery/           # Automatic War Thunder Replays folder discovery & live file watcher
-│   ├── live8111/            # 127.0.0.1:8111 localhost telemetry poller, unit classifier & map matcher
-│   ├── mcp/                 # Dual HTTP + STDIO Model Context Protocol server (26 tools, 4 resources, 4 prompts)
-│   ├── server/              # Embedded HTTP API, static asset server & WebSocket live state hub
-│   ├── strategy/            # 16-bit DEM elevation sampler, Radar LOS engine, BR 9.7+ aircraft catalog & route audit
-│   └── uistate/             # Thread-safe live UI state store synced between Web UI and MCP agents
+│   ├── decoder/                 # Pure-Go WRPL/ECS replay decoder, pylon loadout parser, trends & AI packet builder
+│   ├── desktop/                 # Native Windows WebView2 & Linux WebKit2GTK window host
+│   ├── discovery/               # Automatic War Thunder Replays folder discovery & live file watcher
+│   ├── live8111/                # 127.0.0.1:8111 localhost telemetry poller, unit classifier & map matcher
+│   ├── mcp/                     # Dual HTTP + STDIO Model Context Protocol server (26 tools, 4 resources, 4 prompts)
+│   ├── server/                  # Embedded HTTP API, LAN firewall helper, static asset server & WebSocket hub
+│   ├── strategy/                # 16-bit DEM elevation sampler, Radar LOS engine, BR 9.7+ aircraft catalog & route audit
+│   ├── uistate/                 # Thread-safe live UI state store synced between Web UI and MCP agents
+│   └── updater/                 # In-app GitHub Releases checker & SHA-256 verified self-updater
 ├── third_party/wrpl-inspector/  # Vendored Go WRPL parser patched for War Thunder 2.63+ FM bitstream
-├── web/                     # React + Vite + Tailwind + Three.js (2D AWACS, 3D Tacview, Tactical Map, Trends)
-├── assets/nt-map/           # 4K Nuclear Escalation imagery, topo overlays, 16-bit heightmaps & unit specs
-└── docs/screenshots/        # README visual tour captures
+├── web/                         # React + Vite + Tailwind + Three.js + 5-language offline i18n
+├── assets/nt-map/               # 4K Nuclear Escalation imagery, topo overlays, 16-bit heightmaps & unit specs
+└── docs/screenshots/            # README visual tour captures
 ```
 
 ---
@@ -301,3 +295,4 @@ wt-tac/
 
 - **4K Nuclear Escalation map imagery, 16-bit heightmaps, `unit_specs.json`, and mission data:** [majorlier/nuclear-thunder-interactive-map](https://github.com/majorlier/nuclear-thunder-interactive-map)
 - **Pure-Go War Thunder `.wrpl` & ECS replay parser foundation:** [maxsupermanhd/wrpl-inspector](https://github.com/maxsupermanhd/wrpl-inspector)
+- **License:** [Apache License 2.0](LICENSE)

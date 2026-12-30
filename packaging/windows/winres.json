@@ -9,7 +9,7 @@
       "0409": {
         "identity": {
           "name": "WT-TAC",
-          "version": "1.2.0.0"
+          "version": "1.3.0.0"
         },
         "description": "WT-TAC War Thunder AWACS Tactical Map & 3D Replay Studio",
         "minimum-os": "win10",
@@ -23,17 +23,17 @@
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "1.2.0.0",
-          "product_version": "1.2.0.0"
+          "file_version": "1.3.0.0",
+          "product_version": "1.3.0.0"
         },
         "info": {
           "0409": {
             "ProductName": "WT-TAC",
             "FileDescription": "WT-TAC · War Thunder AWACS Tactical Map & 3D Replay Studio",
-            "CompanyName": "WT-TAC Open Source",
-            "LegalCopyright": "MIT License",
+            "CompanyName": "WT-TAC Contributors",
+            "LegalCopyright": "Copyright 2026 WT-TAC Contributors (Apache-2.0 License)",
             "OriginalFilename": "wt-tac.exe",
-            "ProductVersion": "1.2.0"
+            "ProductVersion": "1.3.0"
           }
         }
       }
