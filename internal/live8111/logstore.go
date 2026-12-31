@@ -164,6 +164,7 @@ type ActiveMatchCheckpoint struct {
 	FriendlyVanished  []VanishedFriendlyBlipCheckpoint    `json:"friendlyVanished,omitempty"`
 	EnemyActive       []EnemyGroundBlipCheckpoint         `json:"enemyActive,omitempty"`
 	EnemyVanished     []VanishedEnemyGroundBlipCheckpoint `json:"enemyVanished,omitempty"`
+	SamRotations      map[string]SamRotationCheckpoint    `json:"samRotations,omitempty"`
 	LastLiveState     model.LiveState                     `json:"lastLiveState"`
 }
 

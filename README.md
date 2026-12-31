@@ -36,7 +36,8 @@
 </div>
 
 - **Live Guided POI Demo (PC + iPad):** Drop a yellow Target Point, slave your POI, left-click drag while watching WT-TAC walk your POI into the green blast ring, and right-click to assign JSOWs.
-- **3-Step Air Dominance Blueprint:** Wipe all 5 enemy `S300` / `S-300` / `SAMP-T` batteries in your first 2 sorties, knock out enemy `AEW` radars so enemy fighters lose long-range early warning, and clear `Buk` / `Type 03` sites to control high altitude with `AMRAAM`s.
+- **War Thunder `2.63.0.54` Wild Weasel Auto-Rotation Lock (`v1.4.0`):** Gaijin's `2.63.0.54` patch randomized SAM pad orientations and moved the center radar off `(0, 0)` — blind drops on old static dots no longer work. WT-TAC `v1.4.0` renders exact **Radar Probability Rings (`55–95 m`)** on unlocked pads, **automatically locks all 10 SAM vehicles back to `< 1 m` precision the instant any 1 unit is spotted on `localhost:8111`** (via scout pass or teammate collective detection), and includes a **Manual T-Pod Alignment Dial** plus static **AEW / Airfield AA / SHORAD Cover** POI guidance!
+- **3-Step Air Dominance Blueprint:** Wipe enemy `S300` / `S-300` / `SAMP-T` batteries, knock out static enemy `AEW` radars so enemy fighters lose long-range early warning, and clear `Buk` / `Type 03` sites to control high altitude with `AMRAAM`s.
 - **100% Read-Only & ToS-Safe:** Reads War Thunder's official built-in `localhost:8111` browser map API on **Windows, Linux, and iPad** (1-click QR sync).
 
 ---
@@ -47,11 +48,11 @@ Grab the latest release from **[GitHub Releases](https://github.com/neuroZ68/wt-
 
 ### Windows 10 / 11 (3 Steps — Recommended)
 
-1. Go to **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** and download **`WT-TAC-Setup-1.3.0-windows-amd64.exe`**.
+1. Go to **[GitHub Releases](https://github.com/neuroZ68/wt-tac/releases/latest)** and download **`WT-TAC-Setup-1.4.0-windows-amd64.exe`**.
 2. **Double-click the installer** and click **Next → Install** *(no admin required; creates a Desktop & Start Menu shortcut and registers a clean Windows uninstaller)*.
 3. **Launch WT-TAC** from your Desktop or Start Menu — it opens as a native dark-mode app and automatically connects to War Thunder whenever you join a match.
    - *Prefer a browser tab?* Use **WT-TAC (Web Browser Mode)** in your Start Menu or click **Browser** inside the app.
-   - *Prefer no install?* Download `wt-tac-v1.3.0-windows-amd64.zip`, extract it, and double-click `dist\wt-tac.exe`.
+   - *Prefer no install?* Download `wt-tac-v1.4.0-windows-amd64.zip`, extract it, and double-click `dist\wt-tac.exe`.
 
 > **About Windows SmartScreen:** Every release binary is compiled strictly from public source on GitHub's runners and includes cryptographic **GitHub Build Provenance Attestations** + `SHA256SUMS.txt` (see [Security & Verification](#security--verification)). While our open-source Authenticode signing certificate is being onboarded, Windows SmartScreen may show *"Windows protected your PC"* on brand-new releases — click **More info → Run anyway** only after verifying the file came from `https://github.com/neuroZ68/wt-tac/releases`.
 
@@ -72,10 +73,10 @@ Downloads the latest AppImage, verifies its `SHA-256` checksum, adds **WT-TAC** 
 #### Native Distro Packages (Installs `/usr/bin/wt-tac`, App Icon & 4K Maps)
 | Distribution | Package on [Releases](https://github.com/neuroZ68/wt-tac/releases/latest) | Install Command |
 | :--- | :--- | :--- |
-| **Debian / Ubuntu / Mint / Pop!_OS** | `wt-tac_1.3.0-1_amd64.deb` | `sudo apt install ./wt-tac_1.3.0-1_amd64.deb` |
-| **Fedora / RHEL / Bazzite** | `wt-tac-1.3.0-1.x86_64.rpm` | `sudo dnf install ./wt-tac-1.3.0-1.x86_64.rpm` |
-| **Arch / SteamOS / Manjaro** | `wt-tac-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./wt-tac-1.3.0-1-x86_64.pkg.tar.zst` |
-| **Portable Tarball (No Root)** | `wt-tac-v1.3.0-linux-amd64.tar.gz` | Extract → `bash setup-linux.sh` |
+| **Debian / Ubuntu / Mint / Pop!_OS** | `wt-tac_1.4.0-1_amd64.deb` | `sudo apt install ./wt-tac_1.4.0-1_amd64.deb` |
+| **Fedora / RHEL / Bazzite** | `wt-tac-1.4.0-1.x86_64.rpm` | `sudo dnf install ./wt-tac-1.4.0-1.x86_64.rpm` |
+| **Arch / SteamOS / Manjaro** | `wt-tac-1.4.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./wt-tac-1.4.0-1-x86_64.pkg.tar.zst` |
+| **Portable Tarball (No Root)** | `wt-tac-v1.4.0-linux-amd64.tar.gz` | Extract → `bash setup-linux.sh` |
 
 ### Built-In Automatic Updates
 WT-TAC checks GitHub Releases on startup. When a new version ships, click the pulsing green **`vX.Y.Z`** pill in the top bar → **Update & Restart**. Every download is verified against `SHA256SUMS.txt` before updating.
@@ -90,10 +91,10 @@ WT-TAC is licensed under the **[Apache License 2.0](LICENSE)** and is **100% rea
 - **Verify any release cryptographically:**
   ```powershell
   # 1. Verify GitHub Build Provenance Attestation (requires GitHub CLI)
-  gh attestation verify .\WT-TAC-Setup-1.3.0-windows-amd64.exe --repo neuroZ68/wt-tac
+  gh attestation verify .\WT-TAC-Setup-1.4.0-windows-amd64.exe --repo neuroZ68/wt-tac
 
   # 2. Verify SHA-256 hash against SHA256SUMS.txt on the release page
-  Get-FileHash .\WT-TAC-Setup-1.3.0-windows-amd64.exe -Algorithm SHA256
+  Get-FileHash .\WT-TAC-Setup-1.4.0-windows-amd64.exe -Algorithm SHA256
   ```
 - See **[SECURITY.md](SECURITY.md)** for full verification steps and our Windows code-signing pipeline (SignPath Foundation OSS & Microsoft Artifact Signing).
 

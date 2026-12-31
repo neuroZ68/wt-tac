@@ -421,15 +421,16 @@ type rawMapRoute struct {
 }
 
 type rawMapEntry struct {
-	Name        string                  `json:"name"`
-	UnitClass   string                  `json:"unit_class"`
-	Team        int                     `json:"team"`
-	SourceGroup string                  `json:"source_group"`
-	Category    string                  `json:"category"`
-	WorldPos    [3]float64              `json:"world_pos"`
-	Runways     []rawMapRunway          `json:"runways"`
-	Route       *rawMapRoute            `json:"route"`
-	UnitsByEra  map[string][]rawMapUnit `json:"units_by_era"`
+	Name           string                  `json:"name"`
+	UnitClass      string                  `json:"unit_class"`
+	Team           int                     `json:"team"`
+	SourceGroup    string                  `json:"source_group"`
+	Category       string                  `json:"category"`
+	RandomRotation bool                    `json:"random_rotation"`
+	WorldPos       [3]float64              `json:"world_pos"`
+	Runways        []rawMapRunway          `json:"runways"`
+	Route          *rawMapRoute            `json:"route"`
+	UnitsByEra     map[string][]rawMapUnit `json:"units_by_era"`
 }
 
 type rawConvoyLink struct {
@@ -870,21 +871,22 @@ func (e *Engine) loadMapBundle(cfg MapConfig, mirror bool) (*model.NEMapBundle, 
 		}
 
 		bundle.SAMs = append(bundle.SAMs, model.SamSite{
-			Key:        ent.Name,
-			ID:         ent.Name,
-			Label:      lbl,
-			System:     sysName,
-			Team:       ent.Team,
-			IsLong:     rangeKm >= 25.0 || strings.Contains(strings.ToLower(ent.Name), "long_sam_site"),
-			XKm:        xKm,
-			ZKm:        zKm,
-			ElevM:      ent.WorldPos[1],
-			Grid:       grid,
-			Keypad:     kp,
-			CoverDesc:  covDesc,
-			CoverCount: covCount,
-			RangeKm:    rangeKm,
-			Subs:       subs,
+			Key:            ent.Name,
+			ID:             ent.Name,
+			Label:          lbl,
+			System:         sysName,
+			Team:           ent.Team,
+			IsLong:         rangeKm >= 25.0 || strings.Contains(strings.ToLower(ent.Name), "long_sam_site"),
+			RandomRotation: ent.RandomRotation || strings.Contains(strings.ToLower(ent.UnitClass), "dyn_sam_site_wide_arragement"),
+			XKm:            xKm,
+			ZKm:            zKm,
+			ElevM:          ent.WorldPos[1],
+			Grid:           grid,
+			Keypad:         kp,
+			CoverDesc:      covDesc,
+			CoverCount:     covCount,
+			RangeKm:        rangeKm,
+			Subs:           subs,
 		})
 	}
 

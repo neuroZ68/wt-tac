@@ -1,6 +1,7 @@
 import { translate, categoryLabel, type Message, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Compass,
   Crosshair,
   Eye,
   EyeOff,
@@ -28,8 +29,11 @@ import {
   computeProgressivePoiCamera,
   formatNudge,
   getOrdnanceProfile,
+  getSamOrbitGeometry,
   playKillSolutionTone,
+  playSamRotationLockTone,
   resolveGuidedTarget,
+  rotateSubUnitOffset,
   type GuidedTarget,
 } from '../utils/ordnanceSplash';
 import {
@@ -307,6 +311,8 @@ export const TacticalMapCanvas: React.FC = () => {
   const lastLiveSigRef = useRef<string>('');
   const wasInKillZoneRef = useRef<{ key: string; inZone: boolean }>({ key: '', inZone: false });
   const lastHudKillToastIdRef = useRef<number>(0);
+  const prevLockedSamKeysRef = useRef<Set<string>>(new Set());
+  const lockedPulseMapRef = useRef<Map<string, number>>(new Map());
 
   // Derived Universal Precision POI Guidance context (SAM, AEW, Base/Depot/TBM/ASM, Airfield)
   const guidedTarget = useMemo<GuidedTarget | null>(() => {
@@ -314,9 +320,14 @@ export const TacticalMapCanvas: React.FC = () => {
     return resolveGuidedTarget(bundle, poiGuide.siteKey);
   }, [poiGuide?.active, poiGuide?.siteKey, bundle]);
 
+  const guidedSamRotation = useMemo(() => {
+    if (!guidedTarget || guidedTarget.kind !== 'sam') return undefined;
+    return live.samRotations?.[guidedTarget.key] ?? live.samStatuses?.[guidedTarget.key]?.rotation;
+  }, [guidedTarget, live.samRotations, live.samStatuses]);
+
   const guidedSubTargets = useMemo(
-    () => (guidedTarget ? buildPoiSubTargetsForTarget(guidedTarget) : []),
-    [guidedTarget],
+    () => (guidedTarget ? buildPoiSubTargetsForTarget(guidedTarget, guidedSamRotation) : []),
+    [guidedTarget, guidedSamRotation],
   );
 
   const activePoiSub = useMemo(() => {
@@ -346,15 +357,23 @@ export const TacticalMapCanvas: React.FC = () => {
     let hot = 0;
     let alive = 0;
     let dead = 0;
+    let locked = 0;
+    let firstLockedKey: string | null = null;
     const kSet = new Set(ui.killedIds);
     for (const s of enemySams) {
       const st = live.inMatch ? live.samStatuses?.[s.key] : undefined;
-      if (kSet.has(s.key) || st?.status === 'dead') dead++;
+      const rot = live.samRotations?.[s.key] ?? st?.rotation;
+      const isDead = kSet.has(s.key) || st?.status === 'dead';
+      if (isDead) dead++;
       else if (st?.status === 'hot') hot++;
       else if (st?.status === 'alive' || st?.status === 'degraded') alive++;
+      if (!isDead && rot?.locked) {
+        locked++;
+        if (!firstLockedKey) firstLockedKey = s.key;
+      }
     }
-    return { total: enemySams.length, hot, alive, dead };
-  }, [bundle?.sams, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses]);
+    return { total: enemySams.length, hot, alive, dead, locked, firstLockedKey };
+  }, [bundle?.sams, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses, live.samRotations]);
 
   const nextAliveTarget = useMemo<{ key: string; lbl: string } | null>(() => {
     if (!bundle || !guidedTarget) return null;
@@ -467,6 +486,34 @@ export const TacticalMapCanvas: React.FC = () => {
     }
     wasInKillZoneRef.current = { key, inZone };
   }, [poiGuide?.active, poiGuide?.siteKey, poiGuide?.audioTone, activePoiSub, activeSpiPos, activePoiLethalM]);
+
+  // Global Wild Weasel Alert: fire chime + emerald toast + shockwave pulse whenever a randomly rotated
+  // SAM pad newly locks orientation via port 8111 (and auto-snap active Guide POI from PAD CTR to RDR 1!).
+  useEffect(() => {
+    const rots = live.samRotations ?? {};
+    const curLocked = new Set<string>();
+    for (const [key, rot] of Object.entries(rots)) {
+      if (!rot?.locked) continue;
+      curLocked.add(key);
+      if (!prevLockedSamKeysRef.current.has(key) && rot.source === 'auto_8111') {
+        lockedPulseMapRef.current.set(key, Date.now());
+        playSamRotationLockTone();
+        const siteObj = bundle?.sams?.find((s) => s.key === key);
+        const lbl = rot.siteLabel || siteObj?.lbl || key;
+        const gridStr = siteObj ? ` (${siteObj.g}-KP${siteObj.kp})` : '';
+        addToast({
+          title: `SAM LOCKED · ${lbl}${gridStr}`,
+          message: `Pad orientation ${Math.round(rot.deltaDeg)}° solved from ${rot.matchedObs} spotted unit(s) (±${rot.errorM.toFixed(1)}m) — exact radar coordinates ready!`,
+          level: 'success',
+        });
+        const curGuide = useTacStore.getState().poiGuide;
+        if (curGuide?.active && curGuide.siteKey === key && curGuide.activeSubId.endsWith(':pad:0')) {
+          setPoiGuideSub(`${key}:T:0`);
+        }
+      }
+    }
+    prevLockedSamKeysRef.current = curLocked;
+  }, [live.samRotations, bundle?.sams, addToast, setPoiGuideSub]);
 
   // Live confirmation toast when a radar on the guided SAM or AEW site is destroyed via /hudmsg
   useEffect(() => {
@@ -1141,12 +1188,54 @@ export const TacticalMapCanvas: React.FC = () => {
           const isFocus = activeFocusKey === s.key;
           const isGuidedSite = Boolean(poiGuide?.active && poiGuide.siteKey === s.key);
           const samSt = ui.layers.live8111 && live.inMatch && isEnemy ? live.samStatuses?.[s.key] : undefined;
+          const samRot = isEnemy ? (live.samRotations?.[s.key] ?? samSt?.rotation) : undefined;
+          const isRandomUnlocked = Boolean(s.randRot) && !samRot?.locked;
+          const isRotLocked = Boolean(s.randRot && samRot?.locked);
           const dead = killedSet.has(s.key) || samSt?.status === 'dead';
           const hotSam = ui.layers.live8111 && live.inMatch && isEnemy && !dead ? live.hotSams?.[s.key] : undefined;
           const effStatus = dead ? 'dead' : hotSam || samSt?.status === 'hot' ? 'hot' : samSt?.status || 'unknown';
 
           ctx.save();
           ctx.globalAlpha = dead && !isGuidedSite ? 0.44 : 1;
+
+          // Unmistakable Wild Weasel Rotation-Lock Indicator on Overview Map (zoomed out)
+          if (isRotLocked && !dead && !showBlueprint && !isGuidedSite) {
+            const nowMs = Date.now();
+            const pulseStart = lockedPulseMapRef.current.get(s.key) ?? samRot?.lockedAtMs ?? 0;
+            const pulseAge = pulseStart > 0 ? nowMs - pulseStart : 99999;
+            const rBase = Math.max(12, 13 * iconScale);
+
+            // Fresh-lock expanding shockwave (6s after locking)
+            if (pulseAge >= 0 && pulseAge < 6000) {
+              const pPhase = (pulseAge % 1200) / 1200;
+              ctx.save();
+              ctx.strokeStyle = '#34d399';
+              ctx.globalAlpha = Math.max(0.12, 0.92 - pPhase * 0.8);
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.arc(sx, sy, rBase + pPhase * 24, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Crisp emerald target-lock corner brackets [ ⌖ ] + halo so locked SAMs pop across the whole map!
+            ctx.save();
+            ctx.strokeStyle = samRot?.source === 'auto_8111' ? '#34d399' : '#38bdf8';
+            ctx.lineWidth = 2.1;
+            const bR = rBase + 2;
+            const cLen = Math.max(5, Math.round(bR * 0.45));
+            ctx.beginPath();
+            // Top-left bracket
+            ctx.moveTo(sx - bR, sy - bR + cLen); ctx.lineTo(sx - bR, sy - bR); ctx.lineTo(sx - bR + cLen, sy - bR);
+            // Top-right bracket
+            ctx.moveTo(sx + bR - cLen, sy - bR); ctx.lineTo(sx + bR, sy - bR); ctx.lineTo(sx + bR, sy - bR + cLen);
+            // Bottom-right bracket
+            ctx.moveTo(sx + bR, sy + bR - cLen); ctx.lineTo(sx + bR, sy + bR); ctx.lineTo(sx + bR - cLen, sy + bR);
+            // Bottom-left bracket
+            ctx.moveTo(sx - bR + cLen, sy + bR); ctx.lineTo(sx - bR, sy + bR); ctx.lineTo(sx - bR, sy + bR - cLen);
+            ctx.stroke();
+            ctx.restore();
+          }
 
           if ((effStatus === 'hot') && (hotSam || samSt)) {
             const pPhase = (Date.now() % 1800) / 1800;
@@ -1180,9 +1269,88 @@ export const TacticalMapCanvas: React.FC = () => {
           }
 
           if (isGuidedSite) {
-            // Precision POI Guidance Blueprint: metric rings + dual-radar-first sub-unit callouts
-            const siteSubs = buildPoiSubTargets(s);
+            // Precision POI Guidance Blueprint: metric rings + rotation-aware sub-unit callouts
+            const siteSubs = buildPoiSubTargets(s, samRot);
             const activeSub = siteSubs.find((st) => st.id === poiGuide?.activeSubId) ?? siteSubs[0];
+            const [padCx, padCy] = worldToScreen(s.x, s.z, vp);
+
+            // When SAM pad has random rotation (2.63.0.54+) and is UNLOCKED, render exact Radar Probability Orbit Rings
+            if (isRandomUnlocked) {
+              const orbit = getSamOrbitGeometry(s);
+              const rMinPx = kmToPx(orbit.radarMinM / 1000, vp);
+              const rMaxPx = kmToPx(orbit.radarMaxM / 1000, vp);
+              const lMaxPx = kmToPx(orbit.launcherMaxM / 1000, vp);
+
+              // Shaded Radar Probability Annulus (55m - 95m)
+              if (rMaxPx >= 8 && rMaxPx <= Math.max(cssW, cssH) * 1.5) {
+                ctx.save();
+                ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
+                ctx.beginPath();
+                ctx.arc(padCx, padCy, rMaxPx, 0, Math.PI * 2);
+                if (rMinPx > 2) {
+                  ctx.arc(padCx, padCy, rMinPx, 0, Math.PI * 2, true);
+                }
+                ctx.fill();
+
+                // Individual exact radar orbit rings (55m S1, 68m T2, 80m S2, 95m T1)
+                for (let ri = 0; ri < orbit.radarRings.length; ri++) {
+                  const rr = orbit.radarRings[ri];
+                  const rPx = kmToPx(rr.rM / 1000, vp);
+                  if (rPx < 6) continue;
+                  ctx.strokeStyle = rr.role === 'T' ? 'rgba(250, 204, 21, 0.72)' : 'rgba(56, 189, 248, 0.65)';
+                  ctx.lineWidth = rr.role === 'T' ? 1.5 : 1.25;
+                  ctx.setLineDash([5, 4]);
+                  ctx.beginPath();
+                  ctx.arc(padCx, padCy, rPx, 0, Math.PI * 2);
+                  ctx.stroke();
+                  if (rPx >= 24) {
+                    ctx.setLineDash([]);
+                    ctx.font = '700 9px monospace';
+                    ctx.fillStyle = rr.role === 'T' ? '#fef08a' : '#bae6fd';
+                    const lblAng = -Math.PI / 2 + ri * 0.45;
+                    ctx.fillText(rr.label, padCx + Math.cos(lblAng) * rPx + 4, padCy + Math.sin(lblAng) * rPx - 2);
+                  }
+                }
+                // Outer TEL launcher perimeter (130-160m)
+                if (lMaxPx >= 12) {
+                  ctx.strokeStyle = 'rgba(239, 68, 68, 0.36)';
+                  ctx.lineWidth = 1.1;
+                  ctx.setLineDash([3, 6]);
+                  ctx.beginPath();
+                  ctx.arc(padCx, padCy, lMaxPx, 0, Math.PI * 2);
+                  ctx.stroke();
+                  if (lMaxPx >= 40) {
+                    ctx.setLineDash([]);
+                    ctx.font = '700 9px monospace';
+                    ctx.fillStyle = 'rgba(252, 165, 165, 0.75)';
+                    ctx.fillText(`TEL ${Math.round(orbit.launcherMinM)}–${Math.round(orbit.launcherMaxM)}m`, padCx + 6, padCy + lMaxPx - 4);
+                  }
+                }
+                ctx.restore();
+              }
+            } else if (isRotLocked && samRot) {
+              // Subtle emerald lock perimeter ring around locked pad
+              const lockPx = kmToPx(0.168, vp);
+              if (lockPx >= 12 && lockPx <= Math.max(cssW, cssH) * 1.5) {
+                ctx.save();
+                ctx.strokeStyle = samRot.source === 'auto_8111' ? 'rgba(52, 211, 153, 0.55)' : 'rgba(56, 189, 248, 0.55)';
+                ctx.lineWidth = 1.4;
+                ctx.setLineDash([7, 4]);
+                ctx.beginPath();
+                ctx.arc(padCx, padCy, lockPx, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.font = '700 10px monospace';
+                ctx.fillStyle = samRot.source === 'auto_8111' ? '#6ee7b7' : '#bae6fd';
+                ctx.fillText(
+                  `${samRot.source === 'auto_8111' ? 'LOCKED' : 'MANUAL'} ${Math.round(samRot.deltaDeg)}°`,
+                  padCx - 38,
+                  padCy - lockPx - 6,
+                );
+                ctx.restore();
+              }
+            }
+
             if (activeSub) {
               const [atx, aty] = worldToScreen(activeSub.xKm, activeSub.zKm, vp);
               // Subtle 50m and 100m concentric metric rings around active target radar
@@ -1228,7 +1396,6 @@ export const TacticalMapCanvas: React.FC = () => {
               fill: string;
               priority: number;
             }
-            const [padCx, padCy] = worldToScreen(s.x, s.z, vp);
             const subLabels: SubLbl[] = [];
 
             for (const sub of siteSubs) {
@@ -1252,7 +1419,15 @@ export const TacticalMapCanvas: React.FC = () => {
                 ctx.beginPath(); ctx.arc(ux, uy, 12, 0, Math.PI * 2); ctx.stroke();
               }
 
-              if (sub.role === 'C') {
+              if (sub.role === 'PAD') {
+                ctx.strokeStyle = isDone ? '#475569' : '#f59e0b';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(ux, uy, 7, 0, Math.PI * 2);
+                ctx.moveTo(ux - 11, uy); ctx.lineTo(ux + 11, uy);
+                ctx.moveTo(ux, uy - 11); ctx.lineTo(ux, uy + 11);
+                ctx.stroke();
+              } else if (sub.role === 'C') {
                 ctx.fillStyle = isDone ? '#475569' : '#e879f9';
                 ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
                 ctx.beginPath(); ctx.moveTo(ux, uy - 7); ctx.lineTo(ux + 7, uy); ctx.lineTo(ux, uy + 7); ctx.lineTo(ux - 7, uy); ctx.closePath();
@@ -1355,39 +1530,132 @@ export const TacticalMapCanvas: React.FC = () => {
               ctx.restore();
             }
           } else if (showBlueprint && s.subs && s.subs.length > 0) {
-            if (isEnemy && ui.layers.padSplash && ui.camera.zoom >= 16) {
-              const splashPx = kmToPx(0.065, vp);
-              const dice: [number, number][] = [[0, 0], [-0.085, 0.085], [0.085, 0.085], [-0.085, -0.085], [0.085, -0.085]];
-              ctx.save();
-              ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
-              ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
-              ctx.lineWidth = 1.2;
-              ctx.setLineDash([3, 3]);
-              for (const [ox, oz] of dice) {
-                const [dx, dy] = worldToScreen(s.x + ox, s.z + oz, vp);
-                ctx.beginPath(); ctx.arc(dx, dy, splashPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-              }
-              ctx.restore();
-            }
+            if (isRandomUnlocked) {
+              // Unlocked randomly rotated SAM pad (2.63.0.54+): render verified Pad Center + exact Radar Orbit Rings + static SHORAD covers
+              const orbit = getSamOrbitGeometry(s);
+              const rMinPx = kmToPx(orbit.radarMinM / 1000, vp);
+              const rMaxPx = kmToPx(orbit.radarMaxM / 1000, vp);
+              const lMaxPx = kmToPx(orbit.launcherMaxM / 1000, vp);
 
-            let covIdx = 0;
-            for (const sub of s.subs) {
-              const [ux, uy] = worldToScreen(s.x + sub.dxM / 1000, s.z + sub.dzM / 1000, vp);
-              if (sub.role === 'C') {
+              ctx.save();
+              ctx.fillStyle = 'rgba(245, 158, 11, 0.11)';
+              ctx.beginPath();
+              ctx.arc(sx, sy, rMaxPx, 0, Math.PI * 2);
+              if (rMinPx > 2) ctx.arc(sx, sy, rMinPx, 0, Math.PI * 2, true);
+              ctx.fill();
+
+              for (let ri = 0; ri < orbit.radarRings.length; ri++) {
+                const rr = orbit.radarRings[ri];
+                const rPx = kmToPx(rr.rM / 1000, vp);
+                ctx.strokeStyle = rr.role === 'T' ? 'rgba(250, 204, 21, 0.72)' : 'rgba(56, 189, 248, 0.65)';
+                ctx.lineWidth = rr.role === 'T' ? 1.4 : 1.15;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath(); ctx.arc(sx, sy, rPx, 0, Math.PI * 2); ctx.stroke();
+                if (rPx >= 24) {
+                  ctx.setLineDash([]);
+                  ctx.font = '700 9px monospace';
+                  ctx.fillStyle = rr.role === 'T' ? '#fef08a' : '#bae6fd';
+                  const ang = -Math.PI / 2 + ri * 0.5;
+                  ctx.fillText(rr.label, sx + Math.cos(ang) * rPx + 4, sy + Math.sin(ang) * rPx - 2);
+                }
+              }
+              if (lMaxPx >= 10) {
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([3, 6]);
+                ctx.beginPath(); ctx.arc(sx, sy, lMaxPx, 0, Math.PI * 2); ctx.stroke();
+              }
+              // Verified Static Pad Center crosshair
+              ctx.setLineDash([]);
+              ctx.strokeStyle = '#f59e0b';
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+              ctx.moveTo(sx - 10, sy); ctx.lineTo(sx + 10, sy);
+              ctx.moveTo(sx, sy - 10); ctx.lineTo(sx, sy + 10);
+              ctx.stroke();
+
+              // Compact tag explaining unlocked status
+              ctx.font = '700 9.5px monospace';
+              const tagTxt = `${s.lbl} · ROT UNLOCKED`;
+              const tw = ctx.measureText(tagTxt).width + 10;
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+              ctx.strokeStyle = '#f59e0b';
+              ctx.lineWidth = 1.1;
+              ctx.beginPath(); ctx.roundRect(sx - tw / 2, sy + Math.max(18, rMaxPx + 6), tw, 15, 4); ctx.fill(); ctx.stroke();
+              ctx.fillStyle = '#fde68a';
+              ctx.fillText(tagTxt, sx - tw / 2 + 5, sy + Math.max(18, rMaxPx + 6) + 10.5);
+              ctx.restore();
+
+              // Static SHORAD Cover foundations (C) NEVER rotate — draw at true fixed positions!
+              let covIdx = 0;
+              for (const sub of s.subs) {
+                if (sub.role.toUpperCase() !== 'C') continue;
                 covIdx++;
+                const [ux, uy] = worldToScreen(s.x + sub.dxM / 1000, s.z + sub.dzM / 1000, vp);
                 ctx.fillStyle = '#e879f9'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3;
                 ctx.beginPath(); ctx.moveTo(ux, uy - 6); ctx.lineTo(ux + 6, uy); ctx.lineTo(ux, uy + 6); ctx.lineTo(ux - 6, uy); ctx.closePath();
                 ctx.fill(); ctx.stroke();
                 ctx.font = '700 10px monospace'; ctx.fillStyle = '#f5d0fe'; ctx.fillText(`C${covIdx}`, ux + 8, uy + 3);
-              } else if (sub.role === 'T' || sub.role === 'S') {
-                ctx.fillStyle = sub.role === 'T' ? '#facc15' : '#38bdf8'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.3;
-                ctx.beginPath(); ctx.moveTo(ux, uy - 6.5); ctx.lineTo(ux + 6, uy + 5); ctx.lineTo(ux - 6, uy + 5); ctx.closePath();
-                ctx.fill(); ctx.stroke();
-                ctx.font = '700 10px monospace'; ctx.fillStyle = sub.role === 'T' ? '#fef08a' : '#bae6fd';
-                ctx.fillText(sub.role === 'T' ? 'T (TRK)' : 'S (SRC)', ux + 8, uy + 3);
-              } else {
-                ctx.fillStyle = isEnemy ? '#ef4444' : '#38bdf8'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
-                ctx.fillRect(ux - 4, uy - 4, 8, 8); ctx.strokeRect(ux - 4, uy - 4, 8, 8);
+              }
+            } else {
+              // Locked (or non-rotating) SAM pad blueprint: render rotated exact vehicle pins + emerald lock ring
+              if (isRotLocked && samRot) {
+                const lockPx = kmToPx(0.168, vp);
+                ctx.save();
+                ctx.strokeStyle = samRot.source === 'auto_8111' ? 'rgba(52, 211, 153, 0.65)' : 'rgba(56, 189, 248, 0.65)';
+                ctx.lineWidth = 1.6;
+                ctx.setLineDash([6, 4]);
+                ctx.beginPath(); ctx.arc(sx, sy, lockPx, 0, Math.PI * 2); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.font = '700 10px monospace';
+                const tagTxt = `${s.lbl} · ${samRot.source === 'auto_8111' ? 'LOCKED' : 'MANUAL'} ${Math.round(samRot.deltaDeg)}°`;
+                const tw = ctx.measureText(tagTxt).width + 10;
+                ctx.fillStyle = 'rgba(4, 14, 24, 0.94)';
+                ctx.strokeStyle = samRot.source === 'auto_8111' ? '#34d399' : '#38bdf8';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath(); ctx.roundRect(sx - tw / 2, sy - lockPx - 20, tw, 16, 4); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = samRot.source === 'auto_8111' ? '#6ee7b7' : '#bae6fd';
+                ctx.fillText(tagTxt, sx - tw / 2 + 5, sy - lockPx - 9);
+                ctx.restore();
+              }
+
+              if (isEnemy && ui.layers.padSplash && ui.camera.zoom >= 16) {
+                const splashPx = kmToPx(0.065, vp);
+                const dice: [number, number][] = [[0, 0], [-0.085, 0.085], [0.085, 0.085], [-0.085, -0.085], [0.085, -0.085]];
+                ctx.save();
+                ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
+                ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+                ctx.lineWidth = 1.2;
+                ctx.setLineDash([3, 3]);
+                for (const [ox, oz] of dice) {
+                  const [dx, dy] = worldToScreen(s.x + ox, s.z + oz, vp);
+                  ctx.beginPath(); ctx.arc(dx, dy, splashPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                }
+                ctx.restore();
+              }
+
+              const deltaDeg = isRotLocked && samRot ? samRot.deltaDeg : 0;
+              let covIdx = 0;
+              for (const rawSub of s.subs) {
+                const sub = deltaDeg !== 0 ? rotateSubUnitOffset(rawSub, deltaDeg) : rawSub;
+                const [ux, uy] = worldToScreen(s.x + sub.dxM / 1000, s.z + sub.dzM / 1000, vp);
+                if (sub.role === 'C') {
+                  covIdx++;
+                  ctx.fillStyle = '#e879f9'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3;
+                  ctx.beginPath(); ctx.moveTo(ux, uy - 6); ctx.lineTo(ux + 6, uy); ctx.lineTo(ux, uy + 6); ctx.lineTo(ux - 6, uy); ctx.closePath();
+                  ctx.fill(); ctx.stroke();
+                  ctx.font = '700 10px monospace'; ctx.fillStyle = '#f5d0fe'; ctx.fillText(`C${covIdx}`, ux + 8, uy + 3);
+                } else if (sub.role === 'T' || sub.role === 'S') {
+                  ctx.fillStyle = sub.role === 'T' ? '#facc15' : '#38bdf8'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.3;
+                  ctx.beginPath(); ctx.moveTo(ux, uy - 6.5); ctx.lineTo(ux + 6, uy + 5); ctx.lineTo(ux - 6, uy + 5); ctx.closePath();
+                  ctx.fill(); ctx.stroke();
+                  ctx.font = '700 10px monospace'; ctx.fillStyle = sub.role === 'T' ? '#fef08a' : '#bae6fd';
+                  ctx.fillText(sub.role === 'T' ? 'T (TRK)' : 'S (SRC)', ux + 8, uy + 3);
+                } else {
+                  ctx.fillStyle = isEnemy ? '#ef4444' : '#38bdf8'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+                  ctx.fillRect(ux - 4, uy - 4, 8, 8); ctx.strokeRect(ux - 4, uy - 4, 8, 8);
+                }
               }
             }
           } else {
@@ -1398,7 +1666,7 @@ export const TacticalMapCanvas: React.FC = () => {
               dead,
             });
 
-            if (isFocus || effStatus === 'hot' || effStatus === 'alive' || effStatus === 'degraded' || ui.camera.zoom >= 1.8) {
+            if (isFocus || isRotLocked || effStatus === 'hot' || effStatus === 'alive' || effStatus === 'degraded' || ui.camera.zoom >= 1.8) {
               const statusSuffix =
                 effStatus === 'hot'
                   ? ` · ${translate('HOT')} ☠${hotSam?.kills ?? samSt?.kills ?? 0}${(hotSam?.intercepts ?? samSt?.intercepts ?? 0) > 0 ? ` ⚡${hotSam?.intercepts ?? samSt?.intercepts}` : ''}`
@@ -1407,24 +1675,33 @@ export const TacticalMapCanvas: React.FC = () => {
                     : effStatus === 'alive'
                       ? ' ' + translate('· LIVE')
                       : '';
+              const lockSuffix =
+                isRotLocked && !dead && samRot
+                  ? ` · ⌖ ${Math.round(samRot.deltaDeg)}°`
+                  : '';
               labelQueue.push({
-                priority: effStatus === 'hot' ? 98 : isFocus ? 100 : effStatus === 'degraded' ? 90 : effStatus === 'alive' ? 84 : s.isLong ? 66 : 58,
+                priority: isRotLocked && !dead ? 99 : effStatus === 'hot' ? 98 : isFocus ? 100 : effStatus === 'degraded' ? 90 : effStatus === 'alive' ? 84 : s.isLong ? 66 : 58,
                 ax: sx, ay: sy,
-                text: dead ? translate('{site} ✕ DEAD', { site: s.lbl }) : `${s.lbl}${statusSuffix}`,
-                color: dead ? '#94a3b8' : effStatus === 'hot' ? '#fecaca' : effStatus === 'degraded' ? '#fde68a' : effStatus === 'alive' ? '#a7f3d0' : isLight ? '#0f172a' : '#f8fafc',
-                border: effStatus === 'hot' ? '#ef4444' : effStatus === 'degraded' ? '#f59e0b' : effStatus === 'alive' ? '#10b981' : isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
-                force: isFocus || effStatus === 'hot' || effStatus === 'degraded',
+                text: dead ? translate('{site} ✕ DEAD', { site: s.lbl }) : `${s.lbl}${statusSuffix}${lockSuffix}`,
+                color: dead ? '#94a3b8' : isRotLocked ? '#6ee7b7' : effStatus === 'hot' ? '#fecaca' : effStatus === 'degraded' ? '#fde68a' : effStatus === 'alive' ? '#a7f3d0' : isLight ? '#0f172a' : '#f8fafc',
+                border: isRotLocked && !dead ? '#34d399' : effStatus === 'hot' ? '#ef4444' : effStatus === 'degraded' ? '#f59e0b' : effStatus === 'alive' ? '#10b981' : isFocus ? '#facc15' : isEnemy ? (s.isLong ? '#f97316' : '#ef4444') : '#38bdf8',
+                force: isFocus || (isRotLocked && !dead) || effStatus === 'hot' || effStatus === 'degraded',
               });
             }
           }
           ctx.restore();
 
           if (!isGuidedSite) {
+            const rotLine = isRotLocked && samRot
+              ? `ORIENTATION LOCKED (${Math.round(samRot.deltaDeg)}°, ${samRot.source === 'auto_8111' ? `8111 ±${samRot.errorM.toFixed(1)}m` : 'Manual'}) — Exact radar coords ready!\n`
+              : s.randRot
+                ? '2.63.0.54 Random Rotation: Pad center fixed; spot 1 unit on 8111 (or T-Pod dial) to auto-lock all radars.\n'
+                : '';
             hits.push({
               x: sx, y: sy, r: Math.max(11, Math.round(12 * iconScale)),
-              title: `${s.lbl} (${s.sys})${dead ? ' ' + translate('[DEAD]') : effStatus === 'hot' ? ` [${translate('HOT')} · ${hotSam?.kills ?? samSt?.kills ?? 0}K]` : effStatus === 'degraded' && samSt ? ` [${translate('DMG')} ${samSt.radarsKilled}/${samSt.radarsTotal}R]` : effStatus === 'alive' ? ' ' + translate('[LIVE SPOTTED]') : ''}`,
+              title: `${s.lbl} (${s.sys})${dead ? ' ' + translate('[DEAD]') : isRotLocked && samRot ? ` [⌖ LOCKED ${Math.round(samRot.deltaDeg)}°]` : effStatus === 'hot' ? ` [${translate('HOT')} · ${hotSam?.kills ?? samSt?.kills ?? 0}K]` : effStatus === 'degraded' && samSt ? ` [${translate('DMG')} ${samSt.radarsKilled}/${samSt.radarsTotal}R]` : effStatus === 'alive' ? ' ' + translate('[LIVE SPOTTED]') : ''}`,
               subtitle: translate('{grid}-KP{kp} · Cover: {cover}', { grid: s.g, kp: s.kp, cover: s.cov }),
-              body: `${hotSam ? `${translate('ACTIVE FIRE: {kills} air kill(s), {intercepts} intercept(s)', { kills: hotSam.kills, intercepts: hotSam.intercepts })}${hotSam.lastVictim ? ` · ${translate('Last:')} ${hotSam.lastVictim}` : ''}\n` : ''}${translate('Right-click → Guide Accurate POI (Radars First)')}`,
+              body: `${rotLine}${hotSam ? `${translate('ACTIVE FIRE: {kills} air kill(s), {intercepts} intercept(s)', { kills: hotSam.kills, intercepts: hotSam.intercepts })}${hotSam.lastVictim ? ` · ${translate('Last:')} ${hotSam.lastVictim}` : ''}\n` : ''}${translate('Right-click → Guide Accurate POI (Radars First)')}`,
               targetKey: s.key,
               worldX: s.x, worldZ: s.z,
             });
@@ -2884,6 +3161,28 @@ export const TacticalMapCanvas: React.FC = () => {
               </span>
             </button>
           )}
+          {!isLiveWTMode && samCountsSummary.locked > 0 && (
+            <button
+              onClick={() => {
+                if (samCountsSummary.firstLockedKey) {
+                  startPoiGuide(samCountsSummary.firstLockedKey);
+                } else {
+                  setSamBoardOpen(true);
+                }
+              }}
+              title="Enemy SAM pads whose exact radar coordinates are LOCKED — Click to launch pinpoint Guide POI!"
+              className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-extrabold font-mono-tac cursor-pointer hover:brightness-125 animate-pulse"
+              style={{
+                backgroundColor: 'rgba(16, 185, 129, 0.24)',
+                borderColor: '#34d399',
+                color: '#6ee7b7',
+                boxShadow: '0 0 12px rgba(52, 211, 153, 0.35)',
+              }}
+            >
+              <Compass className="w-3.5 h-3.5 text-emerald-300" />
+              <span>{samCountsSummary.locked} LOCKED</span>
+            </button>
+          )}
         </div>
 
         {/* Toggleable Floating Enemy SAM Liveness Board */}
@@ -3431,6 +3730,7 @@ export const TacticalMapCanvas: React.FC = () => {
           activeSub={activePoiSub}
           spiPos={activeSpiPos}
           samStatus={live.inMatch && guidedTarget.kind === 'sam' ? live.samStatuses?.[guidedTarget.key] : undefined}
+          samRotation={guidedSamRotation}
           aewStatus={live.inMatch && guidedTarget.kind === 'aew' ? live.aewStatuses?.[guidedTarget.key] : undefined}
           nextAliveLabel={nextAliveTarget?.lbl}
           onMarkDeadAndNext={() => {

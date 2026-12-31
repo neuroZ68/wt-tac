@@ -1,6 +1,6 @@
 import { translate } from '../i18n';
 import React, { useMemo } from 'react';
-import { Flame, ShieldAlert, Skull, Target, X } from 'lucide-react';
+import { Compass, Flame, ShieldAlert, Skull, Target, X } from 'lucide-react';
 import { InfoTip } from './ui/InfoTip';
 import { useTacStore } from '../store/useTacStore';
 import type { NEMapBundle, SamSite } from '../types';
@@ -49,6 +49,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
     return enemySams
       .map((s) => {
         const st = live.inMatch ? live.samStatuses?.[s.key] : undefined;
+        const rot = live.samRotations?.[s.key] ?? st?.rotation;
         const manualDead = killedSet.has(s.key);
         const effStatus = manualDead ? 'dead' : st?.status || 'unknown';
         const radTot = st?.radarsTotal ?? Math.max(1, (s.subs ?? []).filter((u) => u.role === 'T' || u.role === 'S').length);
@@ -58,6 +59,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
         return {
           site: s,
           st,
+          rot,
           effStatus,
           manualDead,
           radTot,
@@ -70,10 +72,18 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
         const ra = STATUS_RANK[a.effStatus] ?? 3;
         const rb = STATUS_RANK[b.effStatus] ?? 3;
         if (ra !== rb) return ra - rb;
+        const la = a.rot?.locked && a.effStatus !== 'dead' ? 1 : 0;
+        const lb = b.rot?.locked && b.effStatus !== 'dead' ? 1 : 0;
+        if (lb !== la) return lb - la;
         if ((b.st?.kills ?? 0) !== (a.st?.kills ?? 0)) return (b.st?.kills ?? 0) - (a.st?.kills ?? 0);
         return a.site.lbl.localeCompare(b.site.lbl);
       });
-  }, [bundle.sams, ui.myTeam, live.inMatch, live.samStatuses, killedSet]);
+  }, [bundle.sams, ui.myTeam, live.inMatch, live.samStatuses, live.samRotations, killedSet]);
+
+  const lockedAliveCount = useMemo(
+    () => rows.filter((r) => r.rot?.locked && r.effStatus !== 'dead').length,
+    [rows],
+  );
 
   const enemyAews = useMemo(
     () => (bundle.aews ?? []).filter((a) => a.team !== ui.myTeam),
@@ -99,6 +109,15 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
         <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-300">
           <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
           <span>{translate('Enemy SAM Liveness (')}{rows.length})</span>
+          {lockedAliveCount > 0 && (
+            <span
+              title="Enemy SAM pads whose exact radar orientation is LOCKED and ready for pinpoint Guide POI"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-extrabold border bg-emerald-500/20 border-emerald-400/70 text-emerald-200"
+            >
+              <Compass className="w-2.5 h-2.5" />
+              {lockedAliveCount} LOCKED
+            </span>
+          )}
           <InfoTip
             title="SAM Liveness Key"
             content={
@@ -171,16 +190,27 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
 
       {/* Scrollable Enemy SAM Rows */}
       <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
-        {rows.map(({ site, st, effStatus, manualDead, radTot, radDead, telTot, telDead }) => {
+        {rows.map(({ site, st, rot, effStatus, manualDead, radTot, radDead, telTot, telDead }) => {
           const b = badgeForStatus(effStatus);
           const isSel = ui.selectedTargetKey === site.key;
+          const isRotLocked = Boolean(rot?.locked && effStatus !== 'dead');
           return (
             <div
               key={site.key}
               className="p-1.5 rounded-lg border flex items-center justify-between gap-1.5 text-[10px]"
               style={{
-                backgroundColor: isSel ? 'rgba(56,189,248,0.14)' : 'rgba(15,23,42,0.82)',
-                borderColor: isSel ? '#38bdf8' : effStatus === 'hot' ? 'rgba(239,68,68,0.65)' : 'var(--border)',
+                backgroundColor: isSel
+                  ? 'rgba(56,189,248,0.14)'
+                  : isRotLocked
+                    ? 'rgba(16,185,129,0.1)'
+                    : 'rgba(15,23,42,0.82)',
+                borderColor: isSel
+                  ? '#38bdf8'
+                  : isRotLocked
+                    ? 'rgba(52,211,153,0.75)'
+                    : effStatus === 'hot'
+                      ? 'rgba(239,68,68,0.65)'
+                      : 'var(--border)',
                 opacity: effStatus === 'dead' ? 0.58 : 1,
               }}
             >
@@ -201,6 +231,24 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
                   <span className={`font-bold truncate ${effStatus === 'dead' ? 'line-through text-slate-400' : 'text-white'}`}>
                     {site.lbl}
                   </span>
+                  {isRotLocked && rot && (
+                    <span
+                      title={
+                        rot.source === 'auto_8111'
+                          ? `Exact radar coords LOCKED via 8111 (${rot.matchedObs} unit, ±${rot.errorM.toFixed(1)}m)`
+                          : `Manual T-Pod lock (${Math.round(rot.deltaDeg)}°)`
+                      }
+                      className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded font-mono-tac text-[8px] font-extrabold border shrink-0"
+                      style={{
+                        backgroundColor: rot.source === 'auto_8111' ? 'rgba(16,185,129,0.25)' : 'rgba(56,189,248,0.2)',
+                        borderColor: rot.source === 'auto_8111' ? '#34d399' : '#38bdf8',
+                        color: rot.source === 'auto_8111' ? '#6ee7b7' : '#bae6fd',
+                      }}
+                    >
+                      <Compass className="w-2.5 h-2.5" />
+                      {Math.round(rot.deltaDeg)}°
+                    </span>
+                  )}
                   {effStatus === 'dead' && st?.coverHot && (
                     <span
                       className="px-1 py-0.2 rounded font-mono-tac text-[8px] font-bold border shrink-0"

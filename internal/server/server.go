@@ -575,6 +575,40 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, ctx.Live.Snapshot())
 	})
+	mux.HandleFunc("/api/live/sam-rotation", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		if ctx.Live == nil {
+			http.Error(w, "live poller disabled", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			SiteKey   string  `json:"siteKey"`
+			SiteLabel string  `json:"siteLabel"`
+			DeltaDeg  float64 `json:"deltaDeg"`
+			Clear     bool    `json:"clear"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.SiteKey = strings.TrimSpace(req.SiteKey)
+		if req.SiteKey == "" {
+			http.Error(w, "siteKey is required", http.StatusBadRequest)
+			return
+		}
+		lock, liveSnap := ctx.Live.SetManualSamRotation(req.SiteKey, req.SiteLabel, req.DeltaDeg, req.Clear)
+		if ctx.Store != nil {
+			ctx.Store.Broadcast("live_update", liveSnap)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"rotation":     lock,
+			"samRotations": liveSnap.SamRotations,
+		})
+	})
 	mux.HandleFunc("/api/live/map.img", func(w http.ResponseWriter, r *http.Request) {
 		if ctx.Live == nil {
 			http.Error(w, "live poller disabled", http.StatusServiceUnavailable)

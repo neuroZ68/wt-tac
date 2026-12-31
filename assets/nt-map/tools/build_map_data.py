@@ -95,7 +95,11 @@ def build_layout(data):
 
     if not slots and not runway:
         return None
-    return {"slots": slots, "runway": runway}
+    return {
+        "slots": slots,
+        "runway": runway,
+        "random_rotation": bool(data.get("shouldRandomRotation", False)),
+    }
 
 
 def iter_dict_items(value):
@@ -1093,7 +1097,7 @@ def main():
                 if site.get("name") in runtime_positions:
                     site["_runtime_world_pos"] = runtime_positions[site["name"]]
                 source_counts[source_group] += 1
-                layout = layouts.get(site["unit_class"], {"slots": [], "runway": None})
+                layout = layouts.get(site["unit_class"], {"slots": [], "runway": None, "random_rotation": False})
                 editor_world_pos = site["tm"][3][:3]
                 runtime_world_pos = site.get("_runtime_world_pos", editor_world_pos)
                 output_site = {
@@ -1105,6 +1109,7 @@ def main():
                     "world_pos": runtime_world_pos,
                     "editor_world_pos": editor_world_pos,
                     "runtime_relocated": runtime_world_pos != editor_world_pos,
+                    "random_rotation": bool(layout.get("random_rotation", False)),
                     "runtime_position_kind": (
                         "random_spawn_area_center"
                         if launcher_spawn_area_name(site.get("name", ""))

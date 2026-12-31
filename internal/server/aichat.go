@@ -360,6 +360,23 @@ func BuildLiveBriefing(ctx *mcp.AppContext) map[string]any {
 		lines = append(lines, "HOT threat: "+lbl+".")
 	}
 
+	if len(snap.SamRotations) > 0 {
+		lockedNames := make([]string, 0, len(snap.SamRotations))
+		for _, rot := range snap.SamRotations {
+			if rot.Locked {
+				lbl := rot.SiteLabel
+				if lbl == "" {
+					lbl = rot.SiteKey
+				}
+				lockedNames = append(lockedNames, fmt.Sprintf("%s (%.0f°)", lbl, rot.DeltaDeg))
+			}
+		}
+		sort.Strings(lockedNames)
+		if len(lockedNames) > 0 {
+			lines = append(lines, "Rotation-locked SAM pads (exact radar coords ready): "+strings.Join(lockedNames, ", ")+".")
+		}
+	}
+
 	if len(snap.AewStatuses) > 0 {
 		alive, dead := 0, 0
 		for _, a := range snap.AewStatuses {

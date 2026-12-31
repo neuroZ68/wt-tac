@@ -51,6 +51,7 @@ type Poller struct {
 	lastValidSpanX    float64
 	blips             friendlyBlipTracker
 	enemyBlips        enemyGroundBlipTracker
+	samRotations      *samRotationTracker
 	spiHistory        []spiDwellRecord
 	hotSams           map[string]model.LiveHotSam
 	samDamage         map[string]*samDamageRec
@@ -87,6 +88,7 @@ func NewPoller(baseURL string) *Poller {
 			Timeout: httpTimeout,
 		},
 		capturedKeys: map[string]bool{},
+		samRotations: newSamRotationTracker(),
 		hotSams:      map[string]model.LiveHotSam{},
 		samDamage:    map[string]*samDamageRec{},
 		aewDamage:    map[string]*aewDamageRec{},
@@ -97,6 +99,11 @@ func NewPoller(baseURL string) *Poller {
 func (p *Poller) resetBattleTrackersLocked() {
 	p.blips.reset()
 	p.enemyBlips.reset()
+	if p.samRotations == nil {
+		p.samRotations = newSamRotationTracker()
+	} else {
+		p.samRotations.reset()
+	}
 	p.spiHistory = nil
 	p.hotSams = map[string]model.LiveHotSam{}
 	p.samDamage = map[string]*samDamageRec{}
@@ -331,6 +338,10 @@ func (p *Poller) restoreCheckpointLocked(cp *ActiveMatchCheckpoint) {
 			used:       b.Used,
 		})
 	}
+	if p.samRotations == nil {
+		p.samRotations = newSamRotationTracker()
+	}
+	p.samRotations.RestoreCheckpoint(cp.SamRotations)
 }
 
 func (p *Poller) buildCheckpointLocked(savedAtMs int64, st model.LiveState) ActiveMatchCheckpoint {
@@ -468,6 +479,9 @@ func (p *Poller) buildCheckpointLocked(savedAtMs int64, st model.LiveState) Acti
 			VanishedMs: b.vanishedAt.UnixMilli(),
 			Used:       b.used,
 		})
+	}
+	if p.samRotations != nil {
+		cp.SamRotations = p.samRotations.ExportCheckpoint()
 	}
 	return cp
 }
@@ -1016,10 +1030,11 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 	p.mu.Unlock()
 
 	var (
-		spiFound     bool
-		spiXKm       float64
-		spiZKm       float64
-		activeBundle *model.NEMapBundle
+		spiFound      bool
+		spiXKm        float64
+		spiZKm        float64
+		preRotChanged bool
+		activeBundle  *model.NEMapBundle
 	)
 
 	if len(rawObjs) > 0 && spanX > 0 && spanZ > 0 {
@@ -1198,10 +1213,33 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 			}
 		}
 
-		// Live SPI crosshair exact meter-offset to nearest enemy SAM pad & sub-unit radar
-		if spiFound {
-			st.SPI = ComputeLiveSPI(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm)
+		// Update enemy SAM rigid-body rotation solver BEFORE SPI calculation so newly spotted
+		// enemy SAM blips immediately unlock pinpoint sub-unit guidance on the exact same tick!
+		preRotChanged := false
+		if activeBundle != nil && len(st.Objects) > 0 {
+			preEnemyTeam := 0
+			if st.DetectedMyTeam == 1 {
+				preEnemyTeam = 2
+			} else if st.DetectedMyTeam == 2 {
+				preEnemyTeam = 1
+			}
+			p.mu.Lock()
+			if p.samRotations == nil {
+				p.samRotations = newSamRotationTracker()
+			}
+			_, preRotChanged = p.samRotations.Update(activeBundle, preEnemyTeam, st.Objects, nowMs)
+			rotSnapPre := p.samRotations.Snapshot()
+			p.mu.Unlock()
+			if spiFound {
+				st.SPI = ComputeLiveSPIWithRotations(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm, rotSnapPre)
+			}
+		} else if spiFound {
+			p.mu.RLock()
+			rotSnapPre := p.samRotations.Snapshot()
+			p.mu.RUnlock()
+			st.SPI = ComputeLiveSPIWithRotations(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm, rotSnapPre)
 		}
+		_ = preRotChanged
 	} else if p.Matcher != nil {
 		// Empty /map_obj.json during loading tick or brief mid-match hiccup:
 		// reuse confirmed match if we already locked one; otherwise wait cleanly (never guess city/archipelago).
@@ -1264,21 +1302,37 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 				st.DetectedMode = det.Mode
 				activeBundle = hm.GetBundle(det.MapID, det.Mirror)
 				if spiFound {
-					st.SPI = ComputeLiveSPI(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm)
+					st.SPI = ComputeLiveSPIWithRotations(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm, p.samRotations.Snapshot())
 				}
 			}
 		}
 	}
 
-	// Build immutable LiveSamStatus & SamSystemSummary snapshots
+	// Re-run rotation solver if team/bundle changed during hudmsg ingestion, then snapshot locks
+	rotChanged := preRotChanged
 	enemyTeam := 0
 	if st.DetectedMyTeam == 1 {
 		enemyTeam = 2
 	} else if st.DetectedMyTeam == 2 {
 		enemyTeam = 1
 	}
+	if p.samRotations == nil {
+		p.samRotations = newSamRotationTracker()
+	}
+	if activeBundle != nil && len(st.Objects) > 0 {
+		if _, postRotChanged := p.samRotations.Update(activeBundle, enemyTeam, st.Objects, nowMs); postRotChanged {
+			rotChanged = true
+		}
+	}
+	rotSnap := p.samRotations.Snapshot()
+	st.SamRotations = rotSnap
+	if spiFound {
+		st.SPI = ComputeLiveSPIWithRotations(activeBundle, st.DetectedMyTeam, spiXKm, spiZKm, st.MapMinKm, st.MapSpanKm, rotSnap)
+	}
+
+	// Build immutable LiveSamStatus & SamSystemSummary snapshots
 	if activeBundle != nil && (enemyTeam == 1 || enemyTeam == 2) {
-		st.SamStatuses = buildSamStatuses(activeBundle, enemyTeam, st.Objects, p.hotSams, p.samDamage, p.sysKills, p.hudClockSec)
+		st.SamStatuses = buildSamStatuses(activeBundle, enemyTeam, st.Objects, p.hotSams, p.samDamage, p.sysKills, rotSnap, p.hudClockSec)
 		st.AewStatuses = buildAewStatuses(activeBundle, enemyTeam, st.Objects, p.aewDamage, p.aewKillsTotal)
 	}
 	st.SamSystemSummary = buildSamSystemSummary(st.SamStatuses, p.sysKills)
@@ -1423,7 +1477,7 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 
 		if sessID != "" {
 			p.mu.Lock()
-			needCP := startedNewSession || justResumed || hudChanged || confirmedChanged || spiChanged || resetNewSession || now.Sub(p.lastCheckpointAt) >= 2*time.Second
+			needCP := startedNewSession || justResumed || hudChanged || confirmedChanged || spiChanged || rotChanged || resetNewSession || now.Sub(p.lastCheckpointAt) >= 2*time.Second
 			var cp *ActiveMatchCheckpoint
 			if needCP {
 				c := p.buildCheckpointLocked(nowMs, st)
@@ -1844,6 +1898,55 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 		}
 	}
 	return reMatchNeeded, hudChanged, didReset
+}
+
+// SetManualSamRotation sets or clears a manual T-Pod/visual rotation lock on a SAM site,
+// immediately updating the cached LiveState snapshot and checkpoint for desktop + iPad clients.
+func (p *Poller) SetManualSamRotation(siteKey, siteLabel string, deltaDeg float64, clear bool) (model.SamRotationLock, model.LiveState) {
+	now := time.Now()
+	nowMs := now.UnixMilli()
+
+	p.mu.Lock()
+	if p.samRotations == nil {
+		p.samRotations = newSamRotationTracker()
+	}
+	lock := p.samRotations.SetManual(strings.TrimSpace(siteKey), strings.TrimSpace(siteLabel), deltaDeg, clear, nowMs)
+	rotSnap := p.samRotations.Snapshot()
+	p.latest.SamRotations = rotSnap
+	if p.latest.SamStatuses != nil {
+		if st, ok := p.latest.SamStatuses[siteKey]; ok {
+			if lock.Locked {
+				lc := lock
+				st.Rotation = &lc
+			} else {
+				st.Rotation = nil
+			}
+			p.latest.SamStatuses[siteKey] = st
+		}
+	}
+	// Recompute SPI immediately if player has an active SPI
+	if p.latest.SPI != nil && p.Matcher != nil && p.latest.DetectedID != "" && p.latest.DetectedID != "live_wt" {
+		if hm, ok := p.Matcher.(HintAwareMatcher); ok {
+			if b := hm.GetBundle(p.latest.DetectedID, p.latest.DetectedMirror); b != nil {
+				p.latest.SPI = ComputeLiveSPIWithRotations(b, p.latest.DetectedMyTeam, p.latest.SPI.XKm, p.latest.SPI.ZKm, p.latest.MapMinKm, p.latest.MapSpanKm, rotSnap)
+			}
+		}
+	}
+	p.latest.UpdatedAt = nowMs
+	snap := p.latest
+	store := p.logStore
+	var cp *ActiveMatchCheckpoint
+	if store != nil && p.sessionID != "" && !p.pendingResumeVerify {
+		c := p.buildCheckpointLocked(nowMs, snap)
+		cp = &c
+		p.lastCheckpointAt = now
+	}
+	p.mu.Unlock()
+
+	if store != nil && cp != nil {
+		_ = store.SaveCheckpoint(*cp)
+	}
+	return lock, snap
 }
 
 // FetchMapImage proxies http://127.0.0.1:8111/map.img to w.

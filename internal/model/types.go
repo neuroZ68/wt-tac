@@ -404,21 +404,22 @@ type SubUnitOffset struct {
 }
 
 type SamSite struct {
-	Key        string          `json:"key"`
-	ID         string          `json:"id"`
-	Label      string          `json:"lbl"`
-	System     string          `json:"sys"`
-	Team       int             `json:"team"`
-	IsLong     bool            `json:"isLong"`
-	XKm        float64         `json:"x"`
-	ZKm        float64         `json:"z"`
-	ElevM      float64         `json:"y"`
-	Grid       string          `json:"g"`
-	Keypad     int             `json:"kp"`
-	CoverDesc  string          `json:"cov"`
-	CoverCount int             `json:"covN"`
-	RangeKm    float64         `json:"rangeKm"`
-	Subs       []SubUnitOffset `json:"subs"`
+	Key            string          `json:"key"`
+	ID             string          `json:"id"`
+	Label          string          `json:"lbl"`
+	System         string          `json:"sys"`
+	Team           int             `json:"team"`
+	IsLong         bool            `json:"isLong"`
+	RandomRotation bool            `json:"randRot,omitempty"`
+	XKm            float64         `json:"x"`
+	ZKm            float64         `json:"z"`
+	ElevM          float64         `json:"y"`
+	Grid           string          `json:"g"`
+	Keypad         int             `json:"kp"`
+	CoverDesc      string          `json:"cov"`
+	CoverCount     int             `json:"covN"`
+	RangeKm        float64         `json:"rangeKm"`
+	Subs           []SubUnitOffset `json:"subs"`
 }
 
 type BaseTarget struct {
@@ -805,9 +806,25 @@ type LiveSPI struct {
 	DistM       float64 `json:"distM"`
 	DxM         float64 `json:"dxM"`                  // SPI - Ref (+East)
 	DzM         float64 `json:"dzM"`                  // SPI - Ref (+North)
-	BearingDeg  float64 `json:"bearingDeg"`           // Compass bearing from Ref to SPI
-	BearingCard string  `json:"bearingCard,omitempty"`
-	Quality     string  `json:"quality"`              // dead_on | close | offset | free
+	BearingDeg     float64 `json:"bearingDeg"`           // Compass bearing from Ref to SPI
+	BearingCard    string  `json:"bearingCard,omitempty"`
+	Quality        string  `json:"quality"`              // dead_on | close | offset | free
+	RotationLocked bool    `json:"rotationLocked,omitempty"`
+}
+
+// SamRotationLock captures the solved (or manually dialed) rigid-body yaw rotation
+// for a randomly-rotated Nuclear Escalation SAM site (War Thunder 2.63.0.53+).
+type SamRotationLock struct {
+	SiteKey     string  `json:"siteKey"`
+	SiteLabel   string  `json:"siteLabel,omitempty"`
+	Locked      bool    `json:"locked"`
+	Source      string  `json:"source"`               // auto_8111 | manual | unlocked
+	Confidence  string  `json:"confidence,omitempty"` // high | medium | manual
+	DeltaDeg    float64 `json:"deltaDeg"`             // Rigid-body XZ rotation applied to T/S/L template offsets (0..360)
+	ErrorM      float64 `json:"errorM"`               // Residual fit error in meters
+	MatchedObs  int     `json:"matchedObs"`           // Number of spotted unit observations matched
+	LockedAtMs  int64   `json:"lockedAtMs,omitempty"`
+	UpdatedAtMs int64   `json:"updatedAtMs,omitempty"`
 }
 
 // LiveHotSam aggregates confirmed live SAM activity from /hudmsg + friendly blip tracking.
@@ -878,9 +895,10 @@ type LiveSamStatus struct {
 	LastActiveAgeSec   int     `json:"lastActiveAgeSec,omitempty"`
 	CoverHot           bool    `json:"coverHot,omitempty"`
 	CoverLastActiveSec int     `json:"coverLastActiveSec,omitempty"`
-	StatusReason       string  `json:"statusReason,omitempty"`
-	LastEvent          string  `json:"lastEvent,omitempty"`
-	Confidence         string  `json:"confidence,omitempty"` // high | medium | low
+	StatusReason       string           `json:"statusReason,omitempty"`
+	LastEvent          string           `json:"lastEvent,omitempty"`
+	Confidence         string           `json:"confidence,omitempty"` // high | medium | low
+	Rotation           *SamRotationLock `json:"rotation,omitempty"`
 }
 
 // LiveSamSystemSummary aggregates team-wide attrition per SAM system class (including unattributed kills).
@@ -929,9 +947,10 @@ type LiveState struct {
 	EnemyCounts      map[string]int           `json:"enemyCounts,omitempty"`
 	NearestBandit    *LiveBanditBRA           `json:"nearestBandit,omitempty"`
 	SPI              *LiveSPI                 `json:"spi,omitempty"`
-	HotSams          map[string]LiveHotSam    `json:"hotSams,omitempty"`
-	SamStatuses      map[string]LiveSamStatus `json:"samStatuses,omitempty"`
-	SamSystemSummary []LiveSamSystemSummary   `json:"samSystemSummary,omitempty"`
+	HotSams          map[string]LiveHotSam      `json:"hotSams,omitempty"`
+	SamStatuses      map[string]LiveSamStatus   `json:"samStatuses,omitempty"`
+	SamRotations     map[string]SamRotationLock `json:"samRotations,omitempty"`
+	SamSystemSummary []LiveSamSystemSummary     `json:"samSystemSummary,omitempty"`
 	AewStatuses      map[string]LiveAewStatus `json:"aewStatuses,omitempty"`
 	AewKillsTotal    int                      `json:"aewKillsTotal,omitempty"`
 	HudClockSec      int                      `json:"hudClockSec,omitempty"`

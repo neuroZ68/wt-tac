@@ -231,6 +231,7 @@ interface TacStore {
   setPoiGuideAutoZoom: (on: boolean) => void;
   setPoiGuideAudioTone: (on: boolean) => void;
   setPoiGuideSimSpi: (pos: { xKm: number; zKm: number } | null | undefined) => void;
+  setSamManualRotation: (siteKey: string, siteLabel: string, deltaDeg: number, clear?: boolean) => Promise<void>;
   setSamBoardOpen: (open: boolean) => void;
   addToast: (toast: Omit<ToastItem, 'id' | 'ts'>) => void;
   dismissToast: (id: string) => void;
@@ -1179,8 +1180,9 @@ export const useTacStore = create<TacStore>((set, get) => ({
       mapBundles[`${ui.mapId}:${ui.mirror ? 'mirror' : 'std'}`] ??
       mapBundles[`${ui.mapId}:std`];
     const target = resolveGuidedTarget(bundle, siteKey);
-    const ordered = target ? buildPoiSubTargetsForTarget(target) : [];
     const resolvedKey = target ? target.key : siteKey;
+    const rot = target?.kind === 'sam' ? live.samRotations?.[resolvedKey] ?? live.samStatuses?.[resolvedKey]?.rotation : undefined;
+    const ordered = target ? buildPoiSubTargetsForTarget(target, rot) : [];
     const firstSubId = initialSubId ?? ordered[0]?.id ?? `${resolvedKey}:pad:0`;
     const rec = recommendOrdnanceForCraft(live.playerCraft, aircraftCatalog);
     const weaponId = lastPoiWeaponId || rec.defaultId;
@@ -1266,6 +1268,65 @@ export const useTacStore = create<TacStore>((set, get) => ({
 
   setPoiGuideSimSpi: (pos) => {
     set((s) => (s.poiGuide ? { poiGuide: { ...s.poiGuide, simSpi: pos } } : s));
+  },
+
+  setSamManualRotation: async (siteKey: string, siteLabel: string, deltaDeg: number, clear = false) => {
+    const normDeg = Math.round((((deltaDeg % 360) + 360) % 360) * 10) / 10;
+    const nowMs = Date.now();
+    // Optimistically update local LiveState so dial rotation feels instantaneous at 60fps
+    set((s) => {
+      const nextRots = { ...(s.live.samRotations ?? {}) };
+      if (clear) {
+        delete nextRots[siteKey];
+      } else {
+        nextRots[siteKey] = {
+          siteKey,
+          siteLabel,
+          locked: true,
+          source: 'manual',
+          confidence: 'manual',
+          deltaDeg: normDeg,
+          errorM: 0,
+          matchedObs: nextRots[siteKey]?.matchedObs ?? 0,
+          lockedAtMs: nextRots[siteKey]?.lockedAtMs ?? nowMs,
+          updatedAtMs: nowMs,
+        };
+      }
+      const nextStatuses = s.live.samStatuses ? { ...s.live.samStatuses } : undefined;
+      if (nextStatuses && nextStatuses[siteKey]) {
+        nextStatuses[siteKey] = {
+          ...nextStatuses[siteKey],
+          rotation: clear ? undefined : nextRots[siteKey],
+        };
+      }
+      // If POI Guide is active on this site, auto-switch PAD CTR <-> RDR 1 cleanly
+      let nextPoi = s.poiGuide;
+      if (nextPoi?.active && nextPoi.siteKey === siteKey) {
+        if (!clear && nextPoi.activeSubId.endsWith(':pad:0')) {
+          nextPoi = { ...nextPoi, activeSubId: `${siteKey}:T:0` };
+        } else if (clear && !nextPoi.activeSubId.includes(':C:')) {
+          nextPoi = { ...nextPoi, activeSubId: `${siteKey}:pad:0` };
+        }
+      }
+      return {
+        live: {
+          ...s.live,
+          samRotations: nextRots,
+          ...(nextStatuses ? { samStatuses: nextStatuses } : {}),
+        },
+        poiGuide: nextPoi,
+      };
+    });
+
+    try {
+      await fetch('/api/live/sam-rotation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ siteKey, siteLabel, deltaDeg: normDeg, clear }),
+      });
+    } catch {
+      // Optimistic local state remains usable offline
+    }
   },
 
   setSamBoardOpen: (open: boolean) => set({ samBoardOpen: open }),

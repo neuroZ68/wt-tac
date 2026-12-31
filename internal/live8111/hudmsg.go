@@ -887,6 +887,7 @@ func buildSamStatuses(
 	hotSams map[string]model.LiveHotSam,
 	samDamage map[string]*samDamageRec,
 	sysKills map[string]*sysKillRec,
+	rotations map[string]model.SamRotationLock,
 	hudClockSec int,
 ) map[string]model.LiveSamStatus {
 	if bundle == nil || (enemyTeam != 1 && enemyTeam != 2) {
@@ -995,6 +996,12 @@ func buildSamStatuses(
 		}
 		if st.Confidence == "" && spotted {
 			st.Confidence = "high"
+		}
+		if rotations != nil {
+			if rot, ok := rotations[s.Key]; ok && rot.Locked {
+				rc := rot
+				st.Rotation = &rc
+			}
 		}
 		out[s.Key] = st
 	}
@@ -1137,6 +1144,18 @@ func findNearestMatchingSamSite(bundle *model.NEMapBundle, enemyTeam int, spec s
 // ComputeLiveSPI calculates exact meter offset and cardinal bearing from the player's
 // live in-game point_of_interest (SPI) crosshair to the nearest enemy SAM pad and sub-unit.
 func ComputeLiveSPI(bundle *model.NEMapBundle, myTeam int, spiXKm, spiZKm, mapMinKm, mapSpanKm float64) *model.LiveSPI {
+	return ComputeLiveSPIWithRotations(bundle, myTeam, spiXKm, spiZKm, mapMinKm, mapSpanKm, nil)
+}
+
+// ComputeLiveSPIWithRotations calculates live SPI offsets using solved/manual SAM pad rotations
+// when available. For randomly rotated SAM sites whose orientation is not yet locked, it guides
+// onto the verified static pad center or fixed SHORAD cover foundations instead of stale slots.
+func ComputeLiveSPIWithRotations(
+	bundle *model.NEMapBundle,
+	myTeam int,
+	spiXKm, spiZKm, mapMinKm, mapSpanKm float64,
+	rotations map[string]model.SamRotationLock,
+) *model.LiveSPI {
 	spi := &model.LiveSPI{
 		XKm:     round4(spiXKm),
 		ZKm:     round4(spiZKm),
@@ -1253,23 +1272,67 @@ func ComputeLiveSPI(bundle *model.NEMapBundle, myTeam int, spiXKm, spiZKm, mapMi
 
 		// Check exact SAM sub-unit offsets (T=TRK, S=SRC, L=TEL, C=SHORAD) when within 1.5 km of the pad.
 		if bestDistKm <= 1.5 && len(bestSam.Subs) > 0 {
-			bestSubDist := math.MaxFloat64
-			var bestSub model.SubUnitOffset
-			for _, sub := range bestSam.Subs {
-				ux := bestSam.XKm + sub.DxM/1000.0
-				uz := bestSam.ZKm + sub.DzM/1000.0
-				d := math.Hypot(spiXKm-ux, spiZKm-uz)
-				if d < bestSubDist {
-					bestSubDist = d
-					bestSub = sub
+			rot, hasRot := model.SamRotationLock{}, false
+			if rotations != nil {
+				rot, hasRot = rotations[bestSam.Key]
+			}
+			isLocked := !bestSam.RandomRotation || (hasRot && rot.Locked)
+			spi.RotationLocked = isLocked
+
+			if isLocked {
+				effSubs := bestSam.Subs
+				if bestSam.RandomRotation && hasRot && rot.Locked {
+					effSubs = RotateSubUnits(bestSam.Subs, rot.DeltaDeg)
+				}
+				bestSubDist := math.MaxFloat64
+				var bestSub model.SubUnitOffset
+				for _, sub := range effSubs {
+					ux := bestSam.XKm + sub.DxM/1000.0
+					uz := bestSam.ZKm + sub.DzM/1000.0
+					d := math.Hypot(spiXKm-ux, spiZKm-uz)
+					if d < bestSubDist {
+						bestSubDist = d
+						bestSub = sub
+					}
+				}
+				refXKm = bestSam.XKm + bestSub.DxM/1000.0
+				refZKm = bestSam.ZKm + bestSub.DzM/1000.0
+				spi.SubRole = bestSub.Role
+				spi.SubLabel = formatSubRoleLabel(bestSub.Role)
+				spi.SubXKm = round4(refXKm)
+				spi.SubZKm = round4(refZKm)
+			} else {
+				// Unlocked randomly rotated pad: only snap to static pad center or fixed SHORAD cover (C).
+				bestSubDist := math.Hypot(spiXKm-bestSam.XKm, spiZKm-bestSam.ZKm)
+				var bestCover model.SubUnitOffset
+				snappedCover := false
+				for _, sub := range bestSam.Subs {
+					if strings.ToUpper(strings.TrimSpace(sub.Role)) != "C" {
+						continue
+					}
+					ux := bestSam.XKm + sub.DxM/1000.0
+					uz := bestSam.ZKm + sub.DzM/1000.0
+					d := math.Hypot(spiXKm-ux, spiZKm-uz)
+					if d < bestSubDist {
+						bestSubDist = d
+						bestCover = sub
+						snappedCover = true
+					}
+				}
+				if snappedCover {
+					refXKm = bestSam.XKm + bestCover.DxM/1000.0
+					refZKm = bestSam.ZKm + bestCover.DzM/1000.0
+					spi.SubRole = bestCover.Role
+					spi.SubLabel = formatSubRoleLabel(bestCover.Role)
+					spi.SubXKm = round4(refXKm)
+					spi.SubZKm = round4(refZKm)
+				} else {
+					spi.SubRole = "PAD"
+					spi.SubLabel = "PAD CENTER"
+					spi.SubXKm = round4(bestSam.XKm)
+					spi.SubZKm = round4(bestSam.ZKm)
 				}
 			}
-			refXKm = bestSam.XKm + bestSub.DxM/1000.0
-			refZKm = bestSam.ZKm + bestSub.DzM/1000.0
-			spi.SubRole = bestSub.Role
-			spi.SubLabel = formatSubRoleLabel(bestSub.Role)
-			spi.SubXKm = round4(refXKm)
-			spi.SubZKm = round4(refZKm)
 		}
 	case "aew":
 		spi.TargetKey = bestAew.Key

@@ -3,19 +3,22 @@ import React from 'react';
 import {
   Check,
   CheckCircle2,
+  Compass,
   Crosshair,
   Flame,
   Lock,
   MousePointerClick,
+  RotateCcw,
   SkipForward,
   Target,
+  Unlock,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { InfoTip } from './ui/InfoTip';
 import { useTacStore } from '../store/useTacStore';
-import type { LiveAewStatus, LiveSamStatus } from '../types';
+import type { LiveAewStatus, LiveSamStatus, SamRotationLock } from '../types';
 import {
   formatNudge,
   getOrdnanceProfile,
@@ -31,6 +34,7 @@ interface PoiGuideHUDProps {
   activeSub: PoiSubTarget;
   spiPos: { xKm: number; zKm: number; isSim: boolean } | null;
   samStatus?: LiveSamStatus;
+  samRotation?: SamRotationLock;
   aewStatus?: LiveAewStatus;
   onMarkDeadAndNext?: () => void;
   nextAliveLabel?: string;
@@ -42,6 +46,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
   activeSub,
   spiPos,
   samStatus,
+  samRotation,
   aewStatus,
   onMarkDeadAndNext,
   nextAliveLabel,
@@ -57,8 +62,14 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
   const setPoiGuideAutoZoom = useTacStore((s) => s.setPoiGuideAutoZoom);
   const setPoiGuideAudioTone = useTacStore((s) => s.setPoiGuideAudioTone);
   const setPoiGuideSimSpi = useTacStore((s) => s.setPoiGuideSimSpi);
+  const setSamManualRotation = useTacStore((s) => s.setSamManualRotation);
+  const [rotDialOpen, setRotDialOpen] = React.useState(false);
 
   if (!poiGuide?.active) return null;
+
+  const isRandomRotSam = Boolean(target.kind === 'sam' && target.sam?.randRot);
+  const isRotLocked = !isRandomRotSam || Boolean(samRotation?.locked);
+  const curRotDeg = Math.round(samRotation?.deltaDeg ?? 0);
 
   const weapon = getOrdnanceProfile(poiGuide.weaponId);
   const lethalM = poiGuide.customRadiusM && poiGuide.customRadiusM > 0 ? poiGuide.customRadiusM : weapon.lethalM;
@@ -195,6 +206,43 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           >
             {statusPill.lbl}
           </span>
+          {isRandomRotSam && (
+            isRotLocked && samRotation ? (
+              <button
+                onClick={() => setRotDialOpen((v) => !v)}
+                title={
+                  samRotation.source === 'auto_8111'
+                    ? `Auto-locked from ${samRotation.matchedObs} spotted 8111 unit(s) (±${samRotation.errorM.toFixed(1)}m) — click to fine-tune or clear`
+                    : 'Manual T-Pod orientation lock — click to adjust or clear'
+                }
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-extrabold border shrink-0 cursor-pointer hover:brightness-115"
+                style={{
+                  backgroundColor: samRotation.source === 'auto_8111' ? 'rgba(16,185,129,0.24)' : 'rgba(56,189,248,0.22)',
+                  borderColor: samRotation.source === 'auto_8111' ? '#34d399' : '#38bdf8',
+                  color: samRotation.source === 'auto_8111' ? '#6ee7b7' : '#bae6fd',
+                }}
+              >
+                <Compass className="w-2.5 h-2.5" />
+                <span>
+                  {samRotation.source === 'auto_8111' ? 'LOCKED' : 'MANUAL'} {curRotDeg}°
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setRotDialOpen((v) => !v)}
+                title="War Thunder 2.63.0.54 randomizes SAM pad rotation. Spot 1 unit on 8111 for instant auto-lock, or click to dial orientation manually from T-Pod."
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-extrabold border shrink-0 cursor-pointer hover:brightness-115"
+                style={{
+                  backgroundColor: 'rgba(245,158,11,0.2)',
+                  borderColor: '#f59e0b',
+                  color: '#fde68a',
+                }}
+              >
+                <Unlock className="w-2.5 h-2.5" />
+                <span>ROT UNLOCKED · DIAL</span>
+              </button>
+            )
+          )}
           {target.kind !== 'sam' && target.aa && (
             <span className="px-1.5 py-0.5 rounded font-mono-tac text-[9px] font-bold bg-rose-500/15 border border-rose-400/50 text-rose-200 shrink-0">
               {target.aa}
@@ -318,6 +366,92 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           </span>
         )}
       </div>
+
+      {/* Wild Weasel Rotation-Lock Status & Manual T-Pod Alignment Dial (2.63.0.54+) */}
+      {isRandomRotSam && (!isRotLocked || rotDialOpen) && (
+        <div
+          className="px-2.5 py-1.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[10px]"
+          style={{
+            backgroundColor: isRotLocked ? 'rgba(14,165,233,0.1)' : 'rgba(245,158,11,0.1)',
+            borderColor: isRotLocked ? 'rgba(56,189,248,0.45)' : 'rgba(245,158,11,0.45)',
+          }}
+        >
+          {!isRotLocked && !rotDialOpen ? (
+            <>
+              <span className="text-amber-200/95 leading-tight">
+                <b className="text-amber-300">2.63.0.54 Random Pad Rotation:</b> Guide <b>PAD CTR</b> for T-Pod slew / Cluster JSOW, or spot <b>1 unit on 8111</b> to auto-lock all radars.
+              </span>
+              <button
+                onClick={() => {
+                  setRotDialOpen(true);
+                  void setSamManualRotation(target.key, target.lbl, 0, false);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border font-mono-tac font-bold cursor-pointer hover:brightness-115 shrink-0"
+                style={{ backgroundColor: 'rgba(56,189,248,0.18)', borderColor: '#38bdf8', color: '#bae6fd' }}
+              >
+                <Compass className="w-3 h-3" />
+                <span>T-Pod Align</span>
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-1.5 w-full flex-wrap">
+              <span className="font-mono-tac font-bold text-sky-300 shrink-0">
+                PAD YAW {curRotDeg}°
+              </span>
+              <button
+                onClick={() => void setSamManualRotation(target.key, target.lbl, curRotDeg - 15, false)}
+                className="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-200 font-mono-tac cursor-pointer hover:border-sky-400"
+              >
+                -15°
+              </button>
+              <button
+                onClick={() => void setSamManualRotation(target.key, target.lbl, curRotDeg - 5, false)}
+                className="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-200 font-mono-tac cursor-pointer hover:border-sky-400"
+              >
+                -5°
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={359}
+                step={1}
+                value={curRotDeg}
+                onChange={(e) => void setSamManualRotation(target.key, target.lbl, Number(e.target.value), false)}
+                className="flex-1 min-w-[120px] accent-emerald-400 cursor-pointer"
+              />
+              <button
+                onClick={() => void setSamManualRotation(target.key, target.lbl, curRotDeg + 5, false)}
+                className="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-200 font-mono-tac cursor-pointer hover:border-sky-400"
+              >
+                +5°
+              </button>
+              <button
+                onClick={() => void setSamManualRotation(target.key, target.lbl, curRotDeg + 15, false)}
+                className="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-200 font-mono-tac cursor-pointer hover:border-sky-400"
+              >
+                +15°
+              </button>
+              <button
+                onClick={() => {
+                  void setSamManualRotation(target.key, target.lbl, 0, true);
+                  setRotDialOpen(false);
+                }}
+                title="Clear rotation lock and return to probability orbit rings"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/15 text-amber-200 font-mono-tac font-bold cursor-pointer hover:brightness-115"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Unlock</span>
+              </button>
+              <button
+                onClick={() => setRotDialOpen(false)}
+                className="px-1.5 py-0.5 rounded border border-emerald-500/60 bg-emerald-500/20 text-emerald-200 font-mono-tac font-bold cursor-pointer hover:brightness-115"
+              >
+                Done
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Dual-Radar-First Sub-Unit Queue Strip (multi-unit SAM batteries only) */}
       {!isSinglePoint && (

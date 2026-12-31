@@ -1,5 +1,70 @@
 import { translate } from '../i18n';
-import type { AircraftProfile, NEMapBundle, SamSite, SubUnitOffset } from '../types';
+import type { AircraftProfile, NEMapBundle, SamRotationLock, SamSite, SubUnitOffset } from '../types';
+
+/**
+ * Rigidly rotates SAM pad vehicle offsets (T, S, L) in the horizontal XZ plane by deltaDeg
+ * while keeping static SHORAD cover foundations (C) and other fixed units untouched.
+ * Mirrors Go live8111.RotateSubUnits exactly.
+ */
+export function rotateSubUnitOffset(sub: SubUnitOffset, deltaDeg: number): SubUnitOffset {
+  const role = sub.role.toUpperCase();
+  if (role !== 'T' && role !== 'S' && role !== 'L') {
+    return sub;
+  }
+  const rad = (deltaDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return {
+    ...sub,
+    dxM: sub.dxM * c - sub.dzM * s,
+    dzM: sub.dxM * s + sub.dzM * c,
+  };
+}
+
+export interface SamOrbitGeometry {
+  radarRings: { rM: number; role: 'T' | 'S'; label: string }[];
+  radarMinM: number;
+  radarMaxM: number;
+  launcherMinM: number;
+  launcherMaxM: number;
+}
+
+/**
+ * Computes the exact probability orbit rings for a randomly rotated SAM pad
+ * directly from its datamined 2.63.0.54+ template offsets.
+ */
+export function getSamOrbitGeometry(site: SamSite): SamOrbitGeometry {
+  const radarRings: { rM: number; role: 'T' | 'S'; label: string }[] = [];
+  let tIdx = 0;
+  let sIdx = 0;
+  let launcherMinM = Infinity;
+  let launcherMaxM = 0;
+
+  for (const u of site.subs ?? []) {
+    const role = u.role.toUpperCase();
+    const rM = Math.hypot(u.dxM, u.dzM);
+    if (role === 'T') {
+      tIdx++;
+      radarRings.push({ rM, role: 'T', label: `T${tIdx} ${Math.round(rM)}m` });
+    } else if (role === 'S') {
+      sIdx++;
+      radarRings.push({ rM, role: 'S', label: `S${sIdx} ${Math.round(rM)}m` });
+    } else if (role === 'L') {
+      if (rM < launcherMinM) launcherMinM = rM;
+      if (rM > launcherMaxM) launcherMaxM = rM;
+    }
+  }
+  radarRings.sort((a, b) => a.rM - b.rM);
+  const radarMinM = radarRings.length > 0 ? radarRings[0].rM : 55;
+  const radarMaxM = radarRings.length > 0 ? radarRings[radarRings.length - 1].rM : 95;
+  return {
+    radarRings,
+    radarMinM,
+    radarMaxM,
+    launcherMinM: Number.isFinite(launcherMinM) ? launcherMinM : 130,
+    launcherMaxM: launcherMaxM > 0 ? launcherMaxM : 160,
+  };
+}
 
 export interface OrdnanceSplashProfile {
   id: string;
@@ -338,9 +403,12 @@ export function abbreviateSpAA(name?: string): string {
   return (name || 'AA').replace(/[^A-Za-z0-9]/g, '').slice(0, 5).toUpperCase() || 'AA';
 }
 
-export function buildPoiSubTargetsForTarget(target: GuidedTarget): PoiSubTarget[] {
+export function buildPoiSubTargetsForTarget(
+  target: GuidedTarget,
+  rotation?: SamRotationLock | null,
+): PoiSubTarget[] {
   if (target.kind === 'sam' && target.sam) {
-    return buildPoiSubTargets(target.sam);
+    return buildPoiSubTargets(target.sam, rotation);
   }
   if (target.kind === 'aew') {
     return [
@@ -455,13 +523,22 @@ export interface PoiSubTarget {
 
 /**
  * Builds the deterministic Dual-Radar-First kill sequence for any SAM battery:
- *   1. Tracking/FCS radars (T)
- *   2. Search/Acquisition radars (S)
- *   3. Launchers / TELs (L)
- *   4. SHORAD Cover (C)
+ *   - When rotation is LOCKED (or site is non-rotating):
+ *     1. Tracking/FCS radars (T) [rotated]
+ *     2. Search/Acquisition radars (S) [rotated]
+ *     3. Launchers / TELs (L) [rotated]
+ *     4. SHORAD Cover (C) [static]
+ *   - When site has random rotation (2.63.0.53+) and is NOT yet locked:
+ *     1. Verified static Pad Center (for T-Pod slewing / Cluster JSOW / Wild Weasel scout)
+ *     2. Verified static SHORAD Cover foundations (C)
  */
-export function buildPoiSubTargets(site: SamSite): PoiSubTarget[] {
+export function buildPoiSubTargets(
+  site: SamSite,
+  rotation?: SamRotationLock | null,
+): PoiSubTarget[] {
   const subs = site.subs ?? [];
+  const isUnlockedRandom = Boolean(site.randRot) && !rotation?.locked;
+
   if (subs.length === 0) {
     return [
       {
@@ -479,10 +556,47 @@ export function buildPoiSubTargets(site: SamSite): PoiSubTarget[] {
     ];
   }
 
-  const trackers = subs.filter((u) => u.role.toUpperCase() === 'T');
-  const searchers = subs.filter((u) => u.role.toUpperCase() === 'S');
-  const launchers = subs.filter((u) => u.role.toUpperCase() === 'L');
   const covers = subs.filter((u) => u.role.toUpperCase() === 'C');
+
+  if (isUnlockedRandom) {
+    const out: PoiSubTarget[] = [
+      {
+        id: `${site.key}:pad:0`,
+        index: 0,
+        role: 'PAD',
+        label: 'PAD CENTER · Radar Ring (55–95m)',
+        shortLabel: 'PAD CTR',
+        isRadar: true,
+        xKm: site.x,
+        zKm: site.z,
+        dxM: 0,
+        dzM: 0,
+      },
+    ];
+    covers.forEach((u, i) => {
+      out.push({
+        id: `${site.key}:C:${i}`,
+        index: out.length,
+        role: 'C',
+        label: `COV ${i + 1} · Static SHORAD`,
+        shortLabel: `COV ${i + 1}`,
+        isRadar: false,
+        xKm: site.x + u.dxM / 1000,
+        zKm: site.z + u.dzM / 1000,
+        dxM: u.dxM,
+        dzM: u.dzM,
+      });
+    });
+    return out;
+  }
+
+  const deltaDeg = site.randRot && rotation?.locked ? rotation.deltaDeg : 0;
+  const effSubs = deltaDeg !== 0 ? subs.map((u) => rotateSubUnitOffset(u, deltaDeg)) : subs;
+
+  const trackers = effSubs.filter((u) => u.role.toUpperCase() === 'T');
+  const searchers = effSubs.filter((u) => u.role.toUpperCase() === 'S');
+  const launchers = effSubs.filter((u) => u.role.toUpperCase() === 'L');
+  const effCovers = effSubs.filter((u) => u.role.toUpperCase() === 'C');
 
   const out: PoiSubTarget[] = [];
   let rdrIdx = 0;
@@ -535,7 +649,7 @@ export function buildPoiSubTargets(site: SamSite): PoiSubTarget[] {
     });
   });
 
-  covers.forEach((u, i) => {
+  effCovers.forEach((u, i) => {
     out.push({
       id: `${site.key}:C:${i}`,
       index: out.length,
@@ -702,5 +816,40 @@ export function playKillSolutionTone() {
     playPip(1320, now + 0.065, 0.09);
   } catch {
     // Browser blocked audio or unavailable — silent fallback
+  }
+}
+
+/**
+ * Plays a distinct 3-note ascending HTS/Wild-Weasel lock chime (660 -> 990 -> 1320 Hz)
+ * whenever a randomly-rotated SAM pad snaps into exact orientation lock via port 8111.
+ */
+export function playSamRotationLockTone() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtxSingleton) audioCtxSingleton = new AudioCtx();
+    const ctx = audioCtxSingleton;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const playPip = (freq: number, start: number, dur: number, vol = 0.085) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(vol, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.015);
+    };
+    playPip(660, now, 0.075, 0.075);
+    playPip(990, now + 0.075, 0.085, 0.085);
+    playPip(1320, now + 0.16, 0.15, 0.095);
+  } catch {
+    // Silent fallback
   }
 }

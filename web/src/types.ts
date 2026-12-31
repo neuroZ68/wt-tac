@@ -400,6 +400,7 @@ export interface SamSite {
   sys: string;
   team: number;
   isLong: boolean;
+  randRot?: boolean;
   x: number;
   z: number;
   y: number;
@@ -747,6 +748,20 @@ export interface LiveSPI {
   bearingDeg: number;
   bearingCard?: string;
   quality: 'dead_on' | 'close' | 'offset' | 'free' | string;
+  rotationLocked?: boolean;
+}
+
+export interface SamRotationLock {
+  siteKey: string;
+  siteLabel?: string;
+  locked: boolean;
+  source: 'auto_8111' | 'manual' | 'unlocked' | string;
+  confidence?: 'high' | 'medium' | 'manual' | string;
+  deltaDeg: number;
+  errorM: number;
+  matchedObs: number;
+  lockedAtMs?: number;
+  updatedAtMs?: number;
 }
 
 export interface LiveHotSam {
@@ -816,6 +831,7 @@ export interface LiveSamStatus {
   statusReason?: string;
   lastEvent?: string;
   confidence?: 'high' | 'medium' | 'low' | 'extinct' | string;
+  rotation?: SamRotationLock;
 }
 
 export interface LiveSamSystemSummary {
@@ -876,6 +892,7 @@ export interface LiveState {
   spi?: LiveSPI | null;
   hotSams?: Record<string, LiveHotSam>;
   samStatuses?: Record<string, LiveSamStatus>;
+  samRotations?: Record<string, SamRotationLock>;
   samSystemSummary?: LiveSamSystemSummary[];
   aewStatuses?: Record<string, LiveAewStatus>;
   aewKillsTotal?: number;

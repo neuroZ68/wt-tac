@@ -1779,6 +1779,7 @@ func (s *Server) toolLiveGetTelemetry(args map[string]any) (any, error) {
 			"spi":              snap.SPI,
 			"samSystemSummary": snap.SamSystemSummary,
 			"samStatuses":      snap.SamStatuses,
+			"samRotations":     snap.SamRotations,
 			"aewStatuses":      snap.AewStatuses,
 			"aewKillsTotal":    snap.AewKillsTotal,
 			"hotSams":          snap.HotSams,
