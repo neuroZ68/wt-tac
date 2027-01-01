@@ -1,6 +1,8 @@
-//go:build !windows && !linux
+//go:build !windows && !linux && !(darwin && cgo)
 
 package desktop
+
+import "fmt"
 
 func NativeEngine() string {
 	return "browser"

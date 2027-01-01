@@ -238,6 +238,8 @@ func firewallCommandForOS(goos string, port int) string {
 		return fmt.Sprintf(`New-NetFirewallRule -DisplayName "WT-TAC LAN (TCP %d)" -Direction Inbound -Protocol TCP -LocalPort %d -Profile Private -Action Allow`, port, port)
 	case "linux":
 		return fmt.Sprintf("sudo ufw allow %d/tcp", port)
+	case "darwin":
+		return darwinFirewallCommand()
 	default:
 		return fmt.Sprintf("Allow inbound TCP port %d on your local/private network", port)
 	}

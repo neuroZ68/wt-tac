@@ -168,6 +168,24 @@ When War Thunder is running, WT-TAC polls the game's official read-only localhos
 
 ---
 
+## macOS
+
+If the latest release has a `macos-universal.zip`, unzip it and move `WT-TAC.app` to `/Applications`. It is not notarized by Apple, so macOS asks you to approve it in **System Settings > Privacy & Security** the first time.
+
+To build it yourself, with **Go 1.26+** and the Xcode command line tools installed, run:
+
+```bash
+./packaging/macos/build-app.sh
+open dist/WT-TAC.app
+```
+
+`dist/WT-TAC.app` is self-contained, so you can move it to `/Applications`. It opens in its own window and needs macOS 13 or later.
+
+- On macOS, WT-TAC only accepts connections from the same Mac by default. Turn on **WT-TAC > Allow Phone/iPad Access** in the menu bar (or pass `--host 0.0.0.0`) to allow other devices on your network.
+- In-app updates work once a release includes a `macos-universal.zip`. Until then, pull the latest source and run the build script again.
+
+---
+
 ## CLI Quick Commands
 
 ```powershell
@@ -192,6 +210,7 @@ wt-tac setup-mcp
 > **Automatic Replay Folder Discovery:**
 > - **Windows:** `%LOCALAPPDATA%\WarThunder\Replays`, `%USERPROFILE%\Documents\My Games\WarThunder\Replays`, Steam `libraryfolders.vdf`, Windows Registry, and fixed drives.
 > - **Linux:** `~/.config/WarThunder/Replays`, `~/.local/share/WarThunder/Replays`, Steam (`~/.local/share/Steam`, `~/.steam/steam`, Flatpak, Snap, Steam Deck SD cards via `libraryfolders.vdf`), and Proton (`compatdata/236390/...`).
+> - **macOS:** inside `WarThunderLauncher.app` in `/Applications`, `~/Applications`, or your Steam library.
 > - **Custom path override (any OS):** Set `WT_REPLAY_DIR=/path/to/Replays` or pass `--replay-dir`.
 
 ---
@@ -271,18 +290,20 @@ wt-tac/
 ├── .github/workflows/           # Automated GitHub Actions release, signing hooks & SLSA attestations
 ├── packaging/
 │   ├── windows/                 # Inno Setup 6 installer (wt-tac.iss) & PE metadata (winres.json)
+│   ├── macos/                   # WT-TAC.app build script & icon
 │   └── linux/                   # AppImage builder & nFPM (.deb, .rpm, .pkg.tar.zst) packaging
 ├── scripts/install-linux.sh     # One-line SHA-256 verified Linux / Steam Deck AppImage installer
 ├── cmd/wt-tac/                  # Entry point (native desktop, --web, mcp, scan, analyze, setup-mcp)
 ├── internal/
 │   ├── decoder/                 # Pure-Go WRPL/ECS replay decoder, pylon loadout parser, trends & AI packet builder
-│   ├── desktop/                 # Native Windows WebView2 & Linux WebKit2GTK window host
+│   ├── desktop/                 # Native Windows WebView2, macOS WKWebView & Linux WebKit2GTK window host
 │   ├── discovery/               # Automatic War Thunder Replays folder discovery & live file watcher
 │   ├── live8111/                # 127.0.0.1:8111 localhost telemetry poller, unit classifier & map matcher
 │   ├── mcp/                     # Dual HTTP + STDIO Model Context Protocol server (26 tools, 4 resources, 4 prompts)
 │   ├── server/                  # Embedded HTTP API, LAN firewall helper, static asset server & WebSocket hub
 │   ├── strategy/                # 16-bit DEM elevation sampler, Radar LOS engine, BR 9.7+ aircraft catalog & route audit
 │   ├── uistate/                 # Thread-safe live UI state store synced between Web UI and MCP agents
+│   ├── macapp/                  # macOS .app bundle helpers
 │   └── updater/                 # In-app GitHub Releases checker & SHA-256 verified self-updater
 ├── third_party/wrpl-inspector/  # Vendored Go WRPL parser patched for War Thunder 2.63+ FM bitstream
 ├── web/                         # React + Vite + Tailwind + Three.js + 5-language offline i18n

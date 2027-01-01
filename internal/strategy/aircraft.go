@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wttac/wt-tac/internal/macapp"
 	"github.com/wttac/wt-tac/internal/model"
+	"github.com/wttac/wt-tac/internal/version"
 )
 
 //go:embed aircraft_catalog.json
@@ -22,6 +24,9 @@ func (e *Engine) loadAircraftCatalog() {
 		filepath.Join(filepath.Dir(e.assetsDir), "aircraft_catalog.json"),
 		filepath.Join(e.assetsDir, "aircraft_catalog.json"),
 		`E:\wt_analysis\assets\aircraft_catalog.json`,
+	}
+	if p := macapp.Synced("aircraft_catalog.json", version.CleanVersion()); p != "" {
+		candidates = append([]string{p}, candidates...)
 	}
 	loaded := false
 	for _, p := range candidates {

@@ -28,6 +28,7 @@ export const McpSetupModal: React.FC = () => {
   const setOpen = useTacStore((s) => s.setMcpModalOpen);
   const mcpLog = useTacStore((s) => s.ui.mcpLog);
   const launchMode = useTacStore((s) => s.launchMode);
+  const isMacApp = launchMode === 'native' && /Mac/.test(navigator.userAgent);
   const openInBrowser = useTacStore((s) => s.openInBrowser);
   const addToast = useTacStore((s) => s.addToast);
 
@@ -380,8 +381,13 @@ export const McpSetupModal: React.FC = () => {
                       color: 'var(--tone-amber)',
                     }}
                   >
-                    Bound to local-only (<code className="font-mono-tac">{netInfo.bindHost}</code>). Restart without{' '}
-                    <code className="font-mono-tac">--local-only</code> to enable LAN access.
+                    Bound to local-only (<code className="font-mono-tac">{netInfo.bindHost}</code>). {isMacApp ? (
+                      <>Turn on &quot;Allow Phone/iPad Access&quot; in the WT-TAC menu at the top of the screen, or restart with --host 0.0.0.0 if it isn&apos;t there.</>
+                    ) : (
+                      <>
+                        Restart with <code className="font-mono-tac">--host 0.0.0.0</code> and without <code className="font-mono-tac">--local-only</code> to enable LAN access.
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -577,8 +583,13 @@ export const McpSetupModal: React.FC = () => {
                     color: 'var(--tone-amber)',
                   }}
                 >
-                  Server is currently bound to local-only (<code className="font-mono-tac">{netInfo.bindHost}</code>). Restart without{' '}
-                  <code className="font-mono-tac">--local-only</code> to enable mobile LAN access.
+                  Server is currently bound to local-only (<code className="font-mono-tac">{netInfo.bindHost}</code>). {isMacApp ? (
+                    <>Turn on &quot;Allow Phone/iPad Access&quot; in the WT-TAC menu at the top of the screen, or restart with --host 0.0.0.0 if it isn&apos;t there.</>
+                  ) : (
+                    <>
+                      Restart with <code className="font-mono-tac">--host 0.0.0.0</code> and without <code className="font-mono-tac">--local-only</code> to enable mobile LAN access.
+                    </>
+                  )}
                 </div>
               )}
 

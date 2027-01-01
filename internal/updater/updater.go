@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wttac/wt-tac/internal/macapp"
 )
 
 // ReleaseAsset describes a single downloadable file attached to a GitHub Release.
@@ -48,7 +50,7 @@ type Status struct {
 	AssetName       string `json:"assetName,omitempty"`
 	AssetURL        string `json:"assetUrl,omitempty"`
 	AssetSize       int64  `json:"assetSize,omitempty"`
-	InstallMode     string `json:"installMode"` // windows-installer | windows-portable | linux-appimage | linux-portable | linux-package
+	InstallMode     string `json:"installMode"` // windows-installer | windows-portable | linux-appimage | linux-portable | linux-package | macos-app | macos-portable
 	CanAutoInstall  bool   `json:"canAutoInstall"`
 	State           string `json:"state"` // idle | checking | available | downloading | verifying | installing | restarting | up_to_date | error
 	ProgressPct     int    `json:"progressPct"`
@@ -68,6 +70,7 @@ type Manager struct {
 	mu      sync.RWMutex
 	status  Status
 	sumsURL string
+	canAuto bool // whether this kind of install can update itself
 }
 
 // NewManager constructs an update Manager for repo ("owner/name") and currentVersion.
@@ -80,6 +83,7 @@ func NewManager(repo, currentVersion string, onBroadcast func(Status), onRequest
 		httpClient:       &http.Client{Timeout: 5 * time.Minute},
 		onBroadcast:      onBroadcast,
 		onRequestRestart: onRequestRestart,
+		canAuto:          canAuto,
 		status: Status{
 			CurrentVersion: cleanVer(currentVersion),
 			InstallMode:    mode,
@@ -157,6 +161,12 @@ func DetectInstallMode(goos, exePath, appImageEnv string) (mode string, canAuto 
 			return "linux-portable", true
 		}
 		return "linux-package", false
+	case "darwin":
+		// The whole .app is replaced, so the folder holding it must be writable.
+		if app := macapp.BundlePathOf(exePath); app != "" {
+			return "macos-app", isDirWritable(filepath.Dir(app))
+		}
+		return "macos-portable", false
 	default:
 		return "portable", false
 	}
@@ -281,6 +291,13 @@ func SelectReleaseAsset(goos, goarch, installMode string, assets []ReleaseAsset)
 				return strings.Contains(n, "linux") && strings.Contains(n, goarch) && !strings.HasSuffix(n, ".tar.gz") && !strings.HasSuffix(n, ".deb") && !strings.HasSuffix(n, ".rpm") && !strings.HasSuffix(n, ".zst") && !strings.HasSuffix(n, ".appimage")
 			},
 		}
+	case "macos-app", "macos-portable":
+		prefs = []func(string) bool{
+			func(n string) bool {
+				return strings.Contains(n, "macos") && strings.HasSuffix(n, ".zip") &&
+					(strings.Contains(n, goarch) || strings.Contains(n, "universal"))
+			},
+		}
 	default:
 		prefs = []func(string) bool{
 			func(n string) bool { return strings.HasSuffix(n, ".appimage") },
@@ -340,7 +357,7 @@ func (m *Manager) CheckNow(ctx context.Context) (Status, error) {
 
 	m.mu.Lock()
 	mode := m.status.InstallMode
-	canAuto := m.status.CanAutoInstall
+	canAuto := m.canAuto
 	asset, sumsURL, found := SelectReleaseAsset(runtime.GOOS, runtime.GOARCH, mode, rel.Assets)
 	if !found {
 		canAuto = false
@@ -489,6 +506,10 @@ func (m *Manager) ApplyUpdate(ctx context.Context) error {
 	}
 	gotHash := hex.EncodeToString(hasher.Sum(nil))
 
+	if st.InstallMode == "macos-app" && sumsURL == "" {
+		return fail(fmt.Errorf("release has no SHA256SUMS.txt, so the update can't be checked"))
+	}
+
 	// 2. Verify SHA-256 checksum when SHA256SUMS.txt is published in the release
 	if sumsURL != "" {
 		m.mu.Lock()
@@ -500,6 +521,9 @@ func (m *Manager) ApplyUpdate(ctx context.Context) error {
 		expected, err := m.fetchExpectedHash(ctx, sumsURL, st.AssetName)
 		if err != nil {
 			return fail(fmt.Errorf("checksum verification error: %w", err))
+		}
+		if expected == "" && st.InstallMode == "macos-app" {
+			return fail(fmt.Errorf("SHA256SUMS.txt does not list %s, so the update can't be checked", st.AssetName))
 		}
 		if expected != "" && !strings.EqualFold(expected, gotHash) {
 			return fail(fmt.Errorf("SHA-256 mismatch for %s (got %s, expected %s) — update aborted", st.AssetName, gotHash[:12], expected[:12]))
@@ -526,6 +550,33 @@ func (m *Manager) ApplyUpdate(ctx context.Context) error {
 		if m.onRequestRestart != nil {
 			go func() {
 				time.Sleep(800 * time.Millisecond)
+				m.onRequestRestart()
+			}()
+		}
+		return nil
+	}
+
+	if st.InstallMode == "macos-app" {
+		app := macapp.BundlePathOf(m.resolvedExePath())
+		if app == "" {
+			return fail(fmt.Errorf("cannot determine the WT-TAC.app to update"))
+		}
+		if err := installMacApp(tmpPath, app); err != nil {
+			return fail(err)
+		}
+		// From the command line there is no app of ours to restart, only possibly someone else's window.
+		if m.onRequestRestart != nil {
+			if err := macapp.RelaunchAfterExit(app, os.Args[1:]...); err != nil {
+				return fail(fmt.Errorf("updated successfully, please restart manually: %w", err))
+			}
+		}
+		m.mu.Lock()
+		m.status.State = "restarting"
+		m.setStatusLocked()
+		m.mu.Unlock()
+		if m.onRequestRestart != nil {
+			go func() {
+				time.Sleep(500 * time.Millisecond)
 				m.onRequestRestart()
 			}()
 		}

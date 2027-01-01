@@ -220,6 +220,29 @@ func TestLinuxAndProtonReplayDiscoveryHelpers(t *testing.T) {
 	}
 }
 
+func TestMacReplayDiscoveryHelpers(t *testing.T) {
+	const inLauncher = "WarThunderLauncher.app/Contents/WarThunder.app/Contents/Resources/game/Replays"
+	has := func(list []string, want string) bool {
+		for _, p := range list {
+			if filepath.ToSlash(p) == want {
+				return true
+			}
+		}
+		return false
+	}
+	if c := platformReplayCandidates("darwin", "/Users/pilot"); !has(c, "/Applications/"+inLauncher) {
+		t.Errorf("standalone launcher replays missing from %v", c)
+	}
+	lib := "/Volumes/Games/SteamLibrary"
+	want := lib + "/steamapps/common/War Thunder/" + inLauncher
+	if c := steamLibraryReplayCandidates("darwin", lib); !has(c, want) {
+		t.Errorf("Steam app-bundle replays missing from %v", c)
+	}
+	if c := steamLibraryReplayCandidates("linux", lib); has(c, want) {
+		t.Errorf("macOS path offered on Linux: %v", c)
+	}
+}
+
 func TestReadRegValueNative(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		if got := readRegValue(`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "ProductName"); got != "" {
