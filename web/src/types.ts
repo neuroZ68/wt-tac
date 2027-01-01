@@ -911,7 +911,7 @@ export interface LiveState {
   objects: LiveObj[];
   updatedAt: number;
   logSessionId?: string;
-  matchSeq?: number;
+  matchId?: number;
   resumedSession?: boolean;
 }
 

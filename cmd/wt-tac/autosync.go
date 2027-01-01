@@ -16,7 +16,7 @@ const autoSyncSettle = 2 * time.Second
 type autoSync struct {
 	store        *uistate.Store
 	tracker      live8111.MatchTracker
-	matches      int
+	matchID      int64
 	newMatch     bool
 	appliedSig   string
 	pendingSig   string
@@ -25,7 +25,7 @@ type autoSync struct {
 
 func (a *autoSync) observe(st model.LiveState, now time.Time) {
 	if a.tracker.Observe(st, now) {
-		a.matches++
+		a.matchID = now.UnixMilli()
 		a.newMatch = true
 	}
 	if !st.InMatch || st.MatchSignature == "" || st.DetectedID == "" {

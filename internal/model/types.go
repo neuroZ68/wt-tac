@@ -968,7 +968,7 @@ type LiveState struct {
 	Objects          []LiveObj                `json:"objects"`
 	UpdatedAt        int64                    `json:"updatedAt"`
 	LogSessionID     string                   `json:"logSessionId,omitempty"`
-	MatchSeq         int                      `json:"matchSeq,omitempty"` // goes up with each new match; live_update messages only
+	MatchID          int64                    `json:"matchId,omitempty"` // when this match was first seen (Unix ms); live_update messages only
 	ResumedSession   bool                     `json:"resumedSession,omitempty"`
 }
 

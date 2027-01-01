@@ -22,6 +22,7 @@ import type { AirfieldSite, LiveObj, MapProbeResponse, NEMapBundle, SamSite } fr
 import { PoiGuideHUD } from './PoiGuideHUD';
 import { SamStatusBoard } from './SamStatusBoard';
 import { canvasDpr, centerBesidePanel, useIsPhone } from '../utils/phone';
+import { firstLockThisMatch } from '../utils/samLocks';
 import { renderCustomLayers, type CanvasHitItem } from '../utils/customLayers';
 import {
   abbreviateSpAA,
@@ -315,8 +316,6 @@ export const TacticalMapCanvas: React.FC = () => {
   const lastLiveSigRef = useRef<string>('');
   const wasInKillZoneRef = useRef<{ key: string; inZone: boolean }>({ key: '', inZone: false });
   const lastHudKillToastIdRef = useRef<number>(0);
-  const prevLockedSamKeysRef = useRef<Set<string>>(new Set());
-  const lockMatchRef = useRef(0);
   const lockedPulseMapRef = useRef<Map<string, number>>(new Map());
 
   // Derived Universal Precision POI Guidance context (SAM, AEW, Base/Depot/TBM/ASM, Airfield)
@@ -520,20 +519,12 @@ export const TacticalMapCanvas: React.FC = () => {
   // Global Wild Weasel Alert: fire chime + emerald toast + shockwave pulse whenever a randomly rotated
   // SAM pad newly locks orientation via port 8111 (and auto-snap active Guide POI from PAD CTR to RDR 1!).
   useEffect(() => {
-    // Each lock is announced once per match: after a dropout the same locks come back one by one.
-    if (!live.inMatch || !live.matchSeq) return;
-    if (lockMatchRef.current !== live.matchSeq) {
-      lockMatchRef.current = live.matchSeq;
-      prevLockedSamKeysRef.current = new Set();
-    }
+    if (!live.inMatch || !live.matchId) return;
     const rots = live.samRotations ?? {};
     const killed = useTacStore.getState().ui.killedIds;
-    const announced = prevLockedSamKeysRef.current;
     for (const [key, rot] of Object.entries(rots)) {
-      if (!rot?.locked) continue;
-      const isNew = !announced.has(key);
-      announced.add(key);
-      if (isNew && rot.source === 'auto_8111' && !killed.includes(key) && live.samStatuses?.[key]?.status !== 'dead') {
+      if (!rot?.locked || rot.source !== 'auto_8111') continue;
+      if (firstLockThisMatch(live.matchId, key) && !killed.includes(key) && live.samStatuses?.[key]?.status !== 'dead') {
         lockedPulseMapRef.current.set(key, Date.now());
         playSamRotationLockTone();
         const siteObj = bundle?.sams?.find((s) => s.key === key);
@@ -550,7 +541,7 @@ export const TacticalMapCanvas: React.FC = () => {
         }
       }
     }
-  }, [live.inMatch, live.matchSeq, live.samRotations, live.samStatuses, bundle?.sams, addToast, setPoiGuideSub]);
+  }, [live.inMatch, live.matchId, live.samRotations, live.samStatuses, bundle?.sams, addToast, setPoiGuideSub]);
 
   // Live confirmation toast when a radar on the guided SAM or AEW site is destroyed via /hudmsg
   useEffect(() => {

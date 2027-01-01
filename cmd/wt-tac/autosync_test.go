@@ -88,8 +88,8 @@ func TestAutoSyncNewMatchDetails(t *testing.T) {
 		if got := store.Snapshot().KilledIDs; !slices.Equal(got, []string{"new"}) {
 			t.Fatalf("killed = %v", got)
 		}
-		if a.matches != 2 {
-			t.Fatalf("counted %d matches, want 2", a.matches)
+		if want := now.Add(14 * time.Second).UnixMilli(); a.matchID != want {
+			t.Fatalf("matchID = %d, want %d", a.matchID, want)
 		}
 	})
 

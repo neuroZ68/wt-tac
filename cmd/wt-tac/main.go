@@ -493,7 +493,7 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 			})
 		}
 		liveSync.observe(st, time.Now())
-		st.MatchSeq = liveSync.matches
+		st.MatchID = liveSync.matchID
 		store.Broadcast("live_update", st)
 	})
 
