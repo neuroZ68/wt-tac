@@ -69,6 +69,33 @@ func TestParseSHA256SumsAndAssetSelection(t *testing.T) {
 	if !ok || a.Name != "wt-tac-linux-amd64" {
 		t.Fatalf("expected raw binary for linux-portable, got %+v", a)
 	}
+	for _, mode := range []string{"macos-app", "macos-portable"} {
+		if a, _, ok = SelectReleaseAsset("darwin", "arm64", mode, assets); ok {
+			t.Fatalf("%s must not be offered a Windows/Linux asset, got %+v", mode, a)
+		}
+	}
+	mac := append(assets, ReleaseAsset{Name: "WT-TAC-v1.2.0-macos-arm64.zip"})
+	a, _, ok = SelectReleaseAsset("darwin", "arm64", "macos-app", mac)
+	if !ok || a.Name != "WT-TAC-v1.2.0-macos-arm64.zip" {
+		t.Fatalf("expected macOS zip for macos-app, got %+v", a)
+	}
+}
+
+func TestDetectInstallModeMacOS(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		exe, mode string
+		canAuto   bool
+	}{
+		{dir + "/WT-TAC.app/Contents/MacOS/wt-tac", "macos-app", true},
+		{dir + "/missing/WT-TAC.app/Contents/MacOS/wt-tac", "macos-app", false},
+		{dir + "/wt-tac-darwin-arm64", "macos-portable", false},
+	}
+	for _, tc := range cases {
+		if mode, canAuto := DetectInstallMode("darwin", tc.exe, ""); mode != tc.mode || canAuto != tc.canAuto {
+			t.Errorf("DetectInstallMode(%q) = %q, %v; want %q, %v", tc.exe, mode, canAuto, tc.mode, tc.canAuto)
+		}
+	}
 }
 
 func TestCheckNowAndChecksumMismatchAbortsSafely(t *testing.T) {
@@ -118,7 +145,14 @@ func TestCheckNowAndChecksumMismatchAbortsSafely(t *testing.T) {
 	mgr.apiBaseURL = ts.URL
 	mgr.exePathOverride = fakeExe
 	mgr.status.InstallMode = "windows-portable"
-	mgr.status.CanAutoInstall = true
+	mgr.canAuto = true
+
+	// A check that finds nothing new must not stop a later update from installing.
+	mgr.status.CurrentVersion = "9.9.9"
+	if st, err := mgr.CheckNow(context.Background()); err != nil || st.UpdateAvailable || st.CanAutoInstall {
+		t.Fatalf("unexpected up-to-date check: %+v, %v", st, err)
+	}
+	mgr.status.CurrentVersion = "1.2.0"
 
 	st, err := mgr.CheckNow(context.Background())
 	if err != nil {

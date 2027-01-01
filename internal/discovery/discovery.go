@@ -123,6 +123,9 @@ func FindWarThunderInstallDirs() []string {
 			filepath.Join(home, "WarThunder"),
 			filepath.Join(home, "Games", "WarThunder"),
 		)
+		if runtime.GOOS == "darwin" {
+			candidates = append(candidates, macStandaloneGameDirs(home)...)
+		}
 	}
 
 	steamRoots := steamRootsForOS(runtime.GOOS, home)
@@ -138,6 +141,9 @@ func FindWarThunderInstallDirs() []string {
 				filepath.Join(libPath, "steamapps", "common", "War Thunder"),
 				filepath.Join(libPath, "steamapps", "common", "WarThunder"),
 			)
+			if runtime.GOOS == "darwin" {
+				candidates = append(candidates, macGameDirs(filepath.Join(libPath, "steamapps", "common", "War Thunder"))...)
+			}
 		}
 	}
 
@@ -210,11 +216,15 @@ func platformReplayCandidates(goos, home string) []string {
 			filepath.Join(home, "Documents", "My Games", "WarThunder", "Replays"),
 		}
 	case "darwin":
-		return []string{
+		out := []string{
 			filepath.Join(home, "My Games", "WarThunder", "Replays"),
 			filepath.Join(home, "Documents", "My Games", "WarThunder", "Replays"),
 			filepath.Join(home, "Library", "Application Support", "WarThunder", "Replays"),
 		}
+		for _, game := range macStandaloneGameDirs(home) {
+			out = append(out, filepath.Join(game, "Replays"))
+		}
+		return out
 	default: // linux (native launcher, XDG config/data, Lutris/Games)
 		return []string{
 			filepath.Join(home, ".config", "WarThunder", "Replays"),
@@ -229,10 +239,29 @@ func platformReplayCandidates(goos, home string) []string {
 	}
 }
 
+// macGameDirs lists where the macOS build keeps its game files, given the folder that holds the
+// app. The game app is nested inside the launcher app, and replays are written into it.
+func macGameDirs(parent string) []string {
+	game := filepath.Join("WarThunder.app", "Contents", "Resources", "game")
+	return []string{
+		filepath.Join(parent, "WarThunderLauncher.app", "Contents", game),
+		filepath.Join(parent, game),
+	}
+}
+
+func macStandaloneGameDirs(home string) []string {
+	return append(macGameDirs("/Applications"), macGameDirs(filepath.Join(home, "Applications"))...)
+}
+
 func steamLibraryReplayCandidates(goos, libPath string) []string {
 	out := []string{
 		filepath.Join(libPath, "steamapps", "common", "War Thunder", "Replays"),
 		filepath.Join(libPath, "steamapps", "common", "WarThunder", "Replays"),
+	}
+	if goos == "darwin" {
+		for _, game := range macGameDirs(filepath.Join(libPath, "steamapps", "common", "War Thunder")) {
+			out = append(out, filepath.Join(game, "Replays"))
+		}
 	}
 	if goos != "windows" {
 		// Case-sensitive Linux/macOS filesystems + Proton Wine prefix (AppID 236390)

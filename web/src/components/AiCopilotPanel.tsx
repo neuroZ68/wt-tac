@@ -213,7 +213,7 @@ export const AiCopilotPanel: React.FC = () => {
         className="fixed inset-0 bg-black/45 z-30 backdrop-blur-[1px]"
       />
       <aside
-        className="fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] border-l shadow-2xl flex flex-col"
+        className="phone-safe-panel fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] border-l shadow-2xl flex flex-col"
         style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
       >
         {/* Header */}

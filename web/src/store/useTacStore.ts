@@ -241,6 +241,9 @@ let wsInstance: WebSocket | null = null;
 let hasConnectedWS = false;
 let reconnectTimer: number | null = null;
 let cameraSyncTimer: number | null = null;
+// While this device is moving the map, answers from the server still carry an older camera and must not pull it back.
+let cameraHeldUntil = 0;
+const cameraHeld = () => Date.now() < cameraHeldUntil;
 let initialized = false;
 
 function bundleCacheKey(mapId: string, mirror: boolean): string {
@@ -430,6 +433,7 @@ export const useTacStore = create<TacStore>((set, get) => ({
               (next.mcpLog[0]?.ts && next.mcpLog[0]?.ts !== prev.mcpLog[0]?.ts);
             set((state) => {
               const keepLocalCam =
+                cameraHeld() ||
                 Boolean(state.poiGuide?.active && state.poiGuide.autoZoom) ||
                 (state.deviceSyncMode === 'independent' && !mcpUpdated);
               const keepLocalView = state.deviceSyncMode === 'independent' && !mcpUpdated;
@@ -765,7 +769,15 @@ export const useTacStore = create<TacStore>((set, get) => ({
           const next = normalizeUIState(updated as UIState);
           if ((next.version ?? 0) >= (get().ui.version ?? 0)) {
             applyThemeClass(next.theme);
-            set({ ui: next });
+            // Solo mode keeps this device's own tab and camera: the server's copy still holds the other devices' view.
+            set((state) => ({
+              ui:
+                state.deviceSyncMode === 'independent'
+                  ? { ...next, camera: state.ui.camera, activeView: state.ui.activeView }
+                  : cameraHeld()
+                    ? { ...next, camera: state.ui.camera }
+                    : next,
+            }));
           }
         }
       }
@@ -843,6 +855,7 @@ export const useTacStore = create<TacStore>((set, get) => ({
       },
     }));
     if (get().deviceSyncMode !== 'mirror') return;
+    cameraHeldUntil = Date.now() + 600;
     if (cameraSyncTimer !== null) window.clearTimeout(cameraSyncTimer);
     cameraSyncTimer = window.setTimeout(() => {
       void get().dispatch('setCamera', { cx, cz, zoom, followPlayerId });
@@ -863,7 +876,7 @@ export const useTacStore = create<TacStore>((set, get) => ({
     const exists = prev.includes(key);
     const next = exists ? prev.filter((k) => k !== key) : [...prev, key];
     set((s) => ({ ui: { ...s.ui, killedIds: next } }));
-    void get().dispatch('toggleKilled', { key, killedIds: next });
+    void get().dispatch('toggleKilled', { key, dead: !exists });
     if (get().ui.layers.los) {
       void get().fetchLOS();
     }

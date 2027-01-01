@@ -2,6 +2,8 @@ import { translate } from '../i18n';
 import React from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   CheckCircle2,
   Compass,
   Crosshair,
@@ -17,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { InfoTip } from './ui/InfoTip';
+import { useIsPhone } from '../utils/phone';
 import { useTacStore } from '../store/useTacStore';
 import type { LiveAewStatus, LiveSamStatus, SamRotationLock } from '../types';
 import {
@@ -64,6 +67,9 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
   const setPoiGuideSimSpi = useTacStore((s) => s.setPoiGuideSimSpi);
   const setSamManualRotation = useTacStore((s) => s.setSamManualRotation);
   const [rotDialOpen, setRotDialOpen] = React.useState(false);
+  const phone = useIsPhone();
+  const [expanded, setExpanded] = React.useState(false);
+  const compact = phone && !expanded;
 
   if (!poiGuide?.active) return null;
 
@@ -166,7 +172,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
 
   return (
     <div
-      className="absolute bottom-24 left-1/2 -translate-x-1/2 z-30 w-[min(740px,calc(100%-28px))] rounded-xl border shadow-2xl backdrop-blur-md p-2.5 space-y-2 pointer-events-auto"
+      className="phone-sheet absolute bottom-24 left-1/2 -translate-x-1/2 z-30 w-[min(740px,calc(100%-28px))] rounded-xl border shadow-2xl backdrop-blur-md p-2.5 space-y-2 pointer-events-auto"
       style={{
         backgroundColor: 'var(--glass-strong)',
         borderColor: inKillZone ? '#34d399' : '#38bdf8',
@@ -175,8 +181,8 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
     >
       {/* Header Row */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="w-6 h-6 rounded-md flex items-center justify-center bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 shrink-0">
+        <div className="phone-guide-title flex items-center gap-1.5 min-w-0">
+          <span className="phone:hidden w-6 h-6 rounded-md flex items-center justify-center bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 shrink-0">
             <Target className="w-3.5 h-3.5" />
           </span>
           <span className="text-xs font-extrabold text-white truncate">
@@ -260,7 +266,28 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1 text-[10px]">
+        {phone && (
+          <div className="flex items-center gap-1.5 ml-auto">
+            <button
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={translate('More')}
+              aria-expanded={expanded}
+              className="w-10 h-10 rounded-lg border flex items-center justify-center text-slate-300"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              {expanded ? <ChevronDown className="w-5 h-5" /> : <ChevronUp className="w-5 h-5" />}
+            </button>
+            <button
+              onClick={() => stopPoiGuide()}
+              aria-label={translate('Close')}
+              className="w-10 h-10 rounded-lg border flex items-center justify-center text-slate-300"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        )}
+        <div className={`touch-bar phone:basis-full flex items-center gap-1 text-[10px] ${compact ? 'hidden' : ''}`}>
           {!(live.inMatch && live.detectedMode === 'nuclear_escalation' && live.spi) && (
             <button
               onClick={() => {
@@ -313,7 +340,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
           <button
             onClick={() => stopPoiGuide()}
             title={translate('Exit Precision POI Guidance (Esc)')}
-            className="inline-flex items-center gap-0.5 px-2.5 py-1.5 min-h-[30px] rounded border font-bold cursor-pointer hover:brightness-110 text-slate-300"
+            className="phone:hidden inline-flex items-center gap-0.5 px-2.5 py-1.5 min-h-[30px] rounded border font-bold cursor-pointer hover:brightness-110 text-slate-300"
             style={{ backgroundColor: 'rgba(15,23,42,0.85)', borderColor: 'var(--border)' }}
           >
             <X className="w-3 h-3" />
@@ -368,7 +395,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
       </div>
 
       {/* Wild Weasel Rotation-Lock Status & Manual T-Pod Alignment Dial (2.63.0.54+) */}
-      {isRandomRotSam && (!isRotLocked || rotDialOpen) && (
+      {isRandomRotSam && (compact ? rotDialOpen : !isRotLocked || rotDialOpen) && (
         <div
           className="px-2.5 py-1.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[10px]"
           style={{
@@ -394,7 +421,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
               </button>
             </>
           ) : (
-            <div className="flex items-center gap-1.5 w-full flex-wrap">
+            <div className="touch-wrap flex items-center gap-1.5 w-full flex-wrap">
               <span className="font-mono-tac font-bold text-sky-300 shrink-0">
                 PAD YAW {curRotDeg}°
               </span>
@@ -455,7 +482,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
 
       {/* Dual-Radar-First Sub-Unit Queue Strip (multi-unit SAM batteries only) */}
       {!isSinglePoint && (
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+        <div className="touch-bar flex items-center gap-1 overflow-x-auto pb-0.5">
           {subTargets.map((st) => {
             const isActive = st.id === activeSub.id;
             const isDone = doneSet.has(st.id);
@@ -506,8 +533,8 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
       )}
 
       {/* Weapon Splash Selector + Action Row (compact single row) */}
-      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800 flex-nowrap overflow-x-auto">
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="touch-bar flex items-center justify-between gap-2 pt-1 border-t border-slate-800 flex-nowrap overflow-x-auto">
+        <div className="phone:order-2 flex items-center gap-1 shrink-0">
           {sortedWeapons.slice(0, 4).map((wp) => {
             const active = wp.id === poiGuide.weaponId && !poiGuide.customRadiusM;
             const isRec = rec.recommendedIds.includes(wp.id);
@@ -580,7 +607,7 @@ export const PoiGuideHUD: React.FC<PoiGuideHUDProps> = ({
             }}
           >
             <SkipForward className="w-3.5 h-3.5" />
-            <span>{nextBtnLabel}</span>
+            <span>{phone ? nextBtnLabel.replace(' (Space)', '') : nextBtnLabel}</span>
           </button>
         </div>
       </div>

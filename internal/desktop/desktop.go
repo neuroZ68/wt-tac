@@ -14,6 +14,11 @@ type Options struct {
 	DataDir string
 	Debug   bool
 	OnReady func(closeWindow func())
+	// OnTerminate runs when the OS ends the process without Run returning (macOS Quit and logout).
+	OnTerminate func()
+	// OnToggleLAN, if set, adds a macOS menu switch for phone/iPad access, checked when LANEnabled.
+	OnToggleLAN func()
+	LANEnabled  bool
 }
 
 // OpenExternalBrowser opens url in the user's default system web browser.

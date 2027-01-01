@@ -778,5 +778,6 @@
   "from {distance} km": "à {distance} km",
   "{pilot} detonated {weapon} at {time}. Targets destroyed: {count}.": "{pilot} a fait exploser {weapon} à {time}. Cibles détruites : {count}.",
   "over {grid}": "au-dessus de {grid}",
-  "{distance} km from {site}": "à {distance} km de {site}"
+  "{distance} km from {site}": "à {distance} km de {site}",
+  "More": "Plus"
 }

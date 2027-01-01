@@ -2,6 +2,8 @@ import { translate } from '../i18n';
 import React, { useMemo } from 'react';
 import { Compass, Flame, ShieldAlert, Skull, Target, X } from 'lucide-react';
 import { InfoTip } from './ui/InfoTip';
+import { centerBesidePanel, isPhone } from '../utils/phone';
+import { resolveMapAssetUrls } from '../utils/tactical';
 import { useTacStore } from '../store/useTacStore';
 import type { NEMapBundle, SamSite } from '../types';
 
@@ -40,8 +42,14 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
   const startPoiGuide = useTacStore((s) => s.startPoiGuide);
   const toggleKilled = useTacStore((s) => s.toggleKilled);
   const setCamera = useTacStore((s) => s.setCamera);
+  const focusMap = (x: number, z: number, zoom: number) =>
+    setCamera(...centerBesidePanel(x, z, zoom, resolveMapAssetUrls(bundle, ui.mapId).spanKm), zoom);
   const selectTarget = useTacStore((s) => s.selectTarget);
 
+  const guide = (key: string) => {
+    startPoiGuide(key);
+    if (isPhone()) setSamBoardOpen(false); // both panels use the same spot
+  };
   const killedSet = useMemo(() => new Set(ui.killedIds), [ui.killedIds]);
 
   const rows = useMemo(() => {
@@ -102,7 +110,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
 
   return (
     <div
-      className="mt-1.5 w-[332px] max-w-[calc(100vw-24px)] rounded-xl border shadow-2xl backdrop-blur-md p-2.5 space-y-2 pointer-events-auto z-20"
+      className="phone-sheet mt-1.5 w-[332px] max-w-[calc(100vw-24px)] rounded-xl border shadow-2xl backdrop-blur-md p-2.5 space-y-2 pointer-events-auto z-20"
       style={{ backgroundColor: 'var(--glass-strong)', borderColor: 'var(--border-strong)', color: '#f1f5f9' }}
     >
       <div className="flex items-center justify-between gap-2">
@@ -142,7 +150,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
 
       {/* System Attrition Chips */}
       {sysSummary.length > 0 && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex phone:hidden flex-wrap gap-1">
           {sysSummary.map((sy) => {
             const hasTot = (sy.radarsTotal ?? 0) > 0;
             const rem = sy.radarsRemaining ?? Math.max(0, (sy.radarsTotal ?? 0) - sy.radarsKilled);
@@ -189,7 +197,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
       )}
 
       {/* Scrollable Enemy SAM Rows */}
-      <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
+      <div className="max-h-72 phone:max-h-none overflow-y-auto space-y-1 pr-0.5">
         {rows.map(({ site, st, rot, effStatus, manualDead, radTot, radDead, telTot, telDead }) => {
           const b = badgeForStatus(effStatus);
           const isSel = ui.selectedTargetKey === site.key;
@@ -217,7 +225,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
               <button
                 onClick={() => {
                   selectTarget(site.key);
-                  setCamera(site.x, site.z, Math.max(ui.camera.zoom, 5));
+                  focusMap(site.x, site.z, Math.max(ui.camera.zoom, 5));
                 }}
                 className="flex-1 min-w-0 text-left cursor-pointer"
               >
@@ -273,7 +281,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
 
               <div className="flex items-center gap-1 shrink-0">
                 <button
-                  onClick={() => startPoiGuide(site.key)}
+                  onClick={() => guide(site.key)}
                   title={translate('Guide accurate POI on {site} (Radars First)', { site: site.lbl })}
                   className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded border font-bold cursor-pointer hover:brightness-125"
                   style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
@@ -323,7 +331,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
                   <button
                     onClick={() => {
                       selectTarget(aew.key);
-                      setCamera(aew.x, aew.z, Math.max(ui.camera.zoom, 6));
+                      focusMap(aew.x, aew.z, Math.max(ui.camera.zoom, 6));
                     }}
                     className="flex-1 min-w-0 text-left cursor-pointer"
                   >
@@ -344,7 +352,7 @@ export const SamStatusBoard: React.FC<SamStatusBoardProps> = ({ bundle }) => {
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={() => startPoiGuide(aew.key)}
+                      onClick={() => guide(aew.key)}
                       title={`Guide accurate POI on ${aew.lbl}`}
                       className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded border font-bold cursor-pointer hover:brightness-125"
                       style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}

@@ -778,5 +778,6 @@
   "from {distance} km": "距离 {distance} 公里",
   "{pilot} detonated {weapon} at {time}. Targets destroyed: {count}.": "{pilot} 在 {time} 引爆 {weapon}，摧毁目标 {count} 个。",
   "over {grid}": "在 {grid} 上空",
-  "{distance} km from {site}": "距 {site} {distance} 公里"
+  "{distance} km from {site}": "距 {site} {distance} 公里",
+  "More": "更多"
 }

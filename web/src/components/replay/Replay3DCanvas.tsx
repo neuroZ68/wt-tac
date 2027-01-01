@@ -53,6 +53,8 @@ interface ProjectedTag {
   entity: SelectedReplayEntity;
 }
 
+const tagLayer = (tag: ProjectedTag): number => (tag.isSelected ? 30 : tag.isFocus ? 25 : tag.isCompare ? 20 : 10);
+
 interface TerrainSampler {
   width: number;
   height: number;
@@ -211,6 +213,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
   const fighterGeoRef = useRef<THREE.BufferGeometry | null>(null);
   const missileGeoRef = useRef<THREE.BufferGeometry | null>(null);
   const focusPos3DRef = useRef<{ pos: THREE.Vector3; headingRad: number } | null>(null);
+  const tagButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
   const [tags, setTags] = useState<ProjectedTag[]>([]);
@@ -281,6 +284,14 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
     controls.update();
     controlsRef.current = controls;
 
+    // Chase and Iso steer the camera every frame, so let go while fingers are moving it and for a moment after
+    let touchHoldUntil = 0;
+    const holdForTouch = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') touchHoldUntil = performance.now() + 2500;
+    };
+    renderer.domElement.addEventListener('pointerdown', holdForTouch);
+    renderer.domElement.addEventListener('pointermove', holdForTouch);
+
     // Ace Combat / Tacview tactical lighting
     const hemi = new THREE.HemisphereLight('#bfe4ff', '#0b1829', 1.15);
     scene.add(hemi);
@@ -329,7 +340,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
       rafId = requestAnimationFrame(animate);
 
       const { cameraMode: mode } = stateRef.current;
-      const focus = focusPos3DRef.current;
+      const focus = performance.now() < touchHoldUntil ? null : focusPos3DRef.current;
       if (mode === 'chase' && focus) {
         // Ace Combat behind-the-tail chase camera
         const backDist = 11.5;
@@ -1408,11 +1419,25 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
   const handlePointerUp: React.PointerEventHandler<HTMLDivElement> = (e) => {
     const down = pointerDownRef.current;
     pointerDownRef.current = null;
-    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > (e.pointerType === 'touch' ? 10 : 5)) return;
 
     const renderer = rendererRef.current;
     const camera = cameraRef.current;
     if (!renderer || !camera) return;
+
+    // Labels let touches through so that drags can start on them, so find a tapped one here.
+    if (e.pointerType === 'touch') {
+      const hit = tags
+        .filter((tag) => {
+          const r = tagButtonsRef.current.get(tag.key)?.getBoundingClientRect();
+          return r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        })
+        .sort((a, b) => tagLayer(b) - tagLayer(a))[0];
+      if (hit) {
+        onSelectEntity(hit.entity);
+        return;
+      }
+    }
 
     const rect = renderer.domElement.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -1428,7 +1453,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
       const px = (tmp.x * 0.5 + 0.5) * w;
       const py = (-tmp.y * 0.5 + 0.5) * h;
       const d = Math.hypot(sx - px, sy - py);
-      if (d <= item.hitRadiusPx) {
+      if (d <= item.hitRadiusPx + (e.pointerType === 'touch' ? 12 : 0)) {
         // Prioritize aircraft/deaths/nukes over ground markers when overlapping
         const prioPenalty = item.entity.kind === 'player' ? 0 : item.entity.kind === 'death' || item.entity.kind === 'nuke' ? 2 : 5;
         const score = d + prioPenalty;
@@ -1463,12 +1488,16 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
         {tags.map((tag) => (
           <button
             key={tag.key}
+            ref={(el) => {
+              if (el) tagButtonsRef.current.set(tag.key, el);
+              else tagButtonsRef.current.delete(tag.key);
+            }}
             onClick={(ev) => {
               ev.stopPropagation();
               onSelectEntity(tag.entity);
             }}
-            className="absolute pointer-events-auto -translate-x-1/2 -translate-y-full cursor-pointer transition-transform hover:scale-105"
-            style={{ left: tag.x, top: tag.y - 10, zIndex: tag.isSelected ? 30 : tag.isFocus ? 25 : tag.isCompare ? 20 : 10 }}
+            className="absolute pointer-events-auto pointer-coarse:pointer-events-none -translate-x-1/2 -translate-y-full cursor-pointer transition-transform hover:scale-105"
+            style={{ left: tag.x, top: tag.y - 10, zIndex: tagLayer(tag) }}
           >
             {(tag.isSelected || tag.isFocus) && (
               <span
@@ -1496,7 +1525,7 @@ export const Replay3DCanvas: React.FC<Replay3DCanvasProps> = ({
 
       {/* Subtle 3D Viewport Status Pill (anchored top-right, compact so it never collides with top-left Flight HUD) */}
       <div
-        className="absolute top-2.5 right-2.5 max-w-[calc(100%-320px)] px-2.5 py-1 rounded-full border backdrop-blur-md text-[10px] font-mono-tac pointer-events-none flex items-center gap-1.5 whitespace-nowrap overflow-hidden z-10"
+        className="phone:hidden absolute top-2.5 right-2.5 max-w-[calc(100%-320px)] px-2.5 py-1 rounded-full border backdrop-blur-md text-[10px] font-mono-tac pointer-events-none flex items-center gap-1.5 whitespace-nowrap overflow-hidden z-10"
         style={{ backgroundColor: 'rgba(4, 11, 22, 0.86)', borderColor: 'rgba(56, 189, 248, 0.35)', color: '#bae6fd' }}
       >
         <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />

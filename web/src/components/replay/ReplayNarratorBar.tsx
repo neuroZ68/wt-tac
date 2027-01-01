@@ -1,4 +1,5 @@
 import { translate } from '../../i18n';
+import { isPhone } from '../../utils/phone';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -37,7 +38,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
   onJumpToCue,
 }) => {
   const [cfg, setCfg] = useState<TTSConfig>(() => loadTTSConfig());
-  const [minimized, setMinimized] = useState(false);
+  const [minimized, setMinimized] = useState(isPhone);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => getBrowserVoices());
@@ -132,7 +133,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
     return (
       <button
         onClick={() => setMinimized(false)}
-        className="absolute top-[58px] left-2.5 z-20 px-2.5 py-1 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
+        className="absolute top-[58px] left-2.5 z-20 px-2.5 py-1 phone:min-h-10 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
         style={{ backgroundColor: 'rgba(6, 14, 26, 0.9)', borderColor: 'rgba(56,189,248,0.45)', color: '#7dd3fc' }}
       >
         <Radio className="w-3.5 h-3.5 text-emerald-400" />
@@ -142,7 +143,7 @@ export const ReplayNarratorBar: React.FC<ReplayNarratorBarProps> = ({
   }
 
   return (
-    <div className="absolute bottom-[82px] left-1/2 -translate-x-1/2 z-20 w-[min(620px,calc(100%-24px))] pointer-events-auto">
+    <div className="phone-narrator absolute bottom-[82px] left-1/2 -translate-x-1/2 z-20 w-[min(620px,calc(100%-24px))] pointer-events-auto">
       {/* Ace Combat AWACS Radio Subtitle Frame */}
       <div
         className="rounded-xl border backdrop-blur-md shadow-2xl px-3 py-2 space-y-1 transition-all"

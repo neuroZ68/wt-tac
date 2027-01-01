@@ -18,6 +18,10 @@ function installModeLabel(mode?: string): string {
       return 'Windows Installer';
     case 'windows-portable':
       return 'Windows Portable';
+    case 'macos-app':
+      return 'macOS App';
+    case 'macos-portable':
+      return 'macOS Portable';
     case 'linux-appimage':
       return 'Linux AppImage';
     case 'linux-portable':

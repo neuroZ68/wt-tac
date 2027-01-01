@@ -23,6 +23,7 @@ import (
 	"github.com/wttac/wt-tac/internal/desktop"
 	"github.com/wttac/wt-tac/internal/discovery"
 	"github.com/wttac/wt-tac/internal/live8111"
+	"github.com/wttac/wt-tac/internal/macapp"
 	"github.com/wttac/wt-tac/internal/mcp"
 	"github.com/wttac/wt-tac/internal/model"
 	"github.com/wttac/wt-tac/internal/server"
@@ -47,7 +48,7 @@ func main() {
 
 	fs := flag.NewFlagSet("wt-tac", flag.ExitOnError)
 	port := fs.Int("port", 8787, "HTTP/WS/MCP server port")
-	host := fs.String("host", "0.0.0.0", "Bind host ('0.0.0.0' for LAN/Mobile access, '127.0.0.1' for local-only)")
+	host := fs.String("host", defaultBindHost(runtime.GOOS), "Bind host ('0.0.0.0' for LAN/Mobile access, '127.0.0.1' for local-only)")
 	localOnly := fs.Bool("local-only", false, "Bind only to 127.0.0.1 (disables LAN/Mobile access)")
 	token := fs.String("token", os.Getenv("WT_TAC_TOKEN"), "Optional bearer token protecting MCP endpoints (/mcp, /sse, /messages)")
 	webMode := fs.Bool("web", false, "Open WT-TAC in your default web browser instead of the native desktop window")
@@ -121,6 +122,43 @@ func main() {
 	}
 }
 
+// defaultBindHost keeps macOS local-only: its firewall asks about every app that accepts
+// network connections. The app menu or --host 0.0.0.0 opts in to LAN access there.
+func defaultBindHost(goos string) string {
+	if goos == "darwin" && !macapp.LANAllowed() {
+		return "127.0.0.1"
+	}
+	return "0.0.0.0"
+}
+
+// lanRelaunchArgs keeps the original options but drops the bind address, which the menu switch now
+// decides. The token is passed on even when it came from the environment, which `open` doesn't keep.
+func lanRelaunchArgs(args []string, token string) []string {
+	out := []string{}
+	for i := 0; i < len(args); i++ {
+		name, _, inline := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		if strings.HasPrefix(args[i], "-") {
+			switch name {
+			case "host", "token":
+				if !inline {
+					i++
+				}
+				continue
+			case "local-only":
+				continue
+			}
+		}
+		out = append(out, args[i])
+	}
+	if token != "" {
+		out = append(out, "--token", token)
+	}
+	return out
+}
+
+// syncedAssets is where sync-assets keeps its copy of the maps in the macOS app's support folder.
+var syncedAssets = filepath.Join("assets", "nt-map")
+
 func resolveAssetsDir(explicit string) string {
 	candidates := []string{}
 	if explicit != "" {
@@ -128,6 +166,9 @@ func resolveAssetsDir(explicit string) string {
 	}
 	if env := os.Getenv("WT_TAC_ASSETS"); env != "" {
 		candidates = append(candidates, env)
+	}
+	if dir := macapp.Synced(syncedAssets, version.CleanVersion()); dir != "" {
+		candidates = append(candidates, dir)
 	}
 	if exe, err := os.Executable(); err == nil {
 		if realExe, rerr := filepath.EvalSymlinks(exe); rerr == nil {
@@ -138,6 +179,7 @@ func resolveAssetsDir(explicit string) string {
 			filepath.Join(dir, "assets", "nt-map"),
 			filepath.Join(dir, "..", "assets", "nt-map"),
 			filepath.Join(dir, "..", "share", "wt-tac", "assets", "nt-map"),
+			filepath.Join(dir, "..", "Resources", "assets", "nt-map"), // macOS .app bundle
 		)
 	}
 	if wd, err := os.Getwd(); err == nil {
@@ -298,6 +340,10 @@ func runCLIUpdate(asJSON bool) {
 		fmt.Fprintf(os.Stderr, "Update failed: %v\n", err)
 		os.Exit(1)
 	}
+	if st.InstallMode == "macos-app" {
+		fmt.Println("Update installed. Quit WT-TAC if it is open, then open it again.")
+		return
+	}
 	fmt.Println("Update installed — restarting WT-TAC.")
 }
 
@@ -348,6 +394,17 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 	localURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
 	ln, err := net.Listen("tcp", addr)
+	if err == nil && runtime.GOOS == "darwin" {
+		// macOS lets 127.0.0.1:port and 0.0.0.0:port be bound at once, so a copy running with a
+		// different --host doesn't make Listen fail. Nothing serves ln yet, so ask with it closed.
+		_ = ln.Close()
+		if conn, derr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 400*time.Millisecond); derr == nil {
+			_ = conn.Close()
+			err = fmt.Errorf("port %d is already in use", port)
+		} else {
+			ln, err = net.Listen("tcp", addr)
+		}
+	}
 	if err != nil {
 		client := &http.Client{Timeout: 400 * time.Millisecond}
 		if resp, herr := client.Get(localURL + "/api/health"); herr == nil {
@@ -420,7 +477,7 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 	}
 
 	// Start Live 8111 Poller with automatic map/mirror/team switching
-	var lastAutoSig string
+	liveSync := &autoSync{store: store}
 	var lastResumedToastID string
 	go live.Start(bgCtx, func(st model.LiveState) {
 		if st.InMatch && st.ResumedSession && st.LogSessionID != "" && st.LogSessionID != lastResumedToastID {
@@ -435,36 +492,8 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 				"level":   "info",
 			})
 		}
-		if !st.InMatch {
-			lastAutoSig = ""
-		} else if st.MatchSignature != "" && st.DetectedID != "" {
-			uiSnap := store.Snapshot()
-			if !uiSnap.Layers.LiveAutoSync {
-				lastAutoSig = ""
-			} else if st.MatchSignature != lastAutoSig {
-				lastAutoSig = st.MatchSignature
-				payload := map[string]any{
-					"action":      "setMap",
-					"mapId":       st.DetectedID,
-					"mirror":      st.DetectedMirror,
-					"resetKilled": true,
-					"resetCamera": uiSnap.MapID != st.DetectedID,
-				}
-				if st.DetectedMyTeam == 1 || st.DetectedMyTeam == 2 {
-					payload["myTeam"] = st.DetectedMyTeam
-				}
-				_, _ = store.DispatchMap(payload)
-				msg := st.DetectedMapName
-				if msg == "" {
-					msg = st.DetectedID
-				}
-				store.Broadcast("toast", map[string]any{
-					"title":   "Live 8111 Auto-Sync",
-					"message": msg,
-					"level":   "success",
-				})
-			}
-		}
+		liveSync.observe(st, time.Now())
+		st.MatchID = liveSync.matchID
 		store.Broadcast("live_update", st)
 	})
 
@@ -551,6 +580,22 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 			close(serveErr)
 		}()
 
+		windowClosed := make(chan struct{})
+		lanOn := bindHost != "127.0.0.1" && bindHost != "localhost" && bindHost != "::1"
+		var toggleLAN func()
+		if app := macapp.BundlePath(); app != "" {
+			toggleLAN = func() {
+				if err := macapp.SetLANAllowed(!lanOn); err != nil && !os.IsNotExist(err) {
+					fmt.Fprintf(os.Stderr, "[wt-tac] could not save phone/iPad access: %v\n", err)
+					return
+				}
+				if err := macapp.RelaunchAfterExit(app, lanRelaunchArgs(os.Args[1:], authToken)...); err != nil {
+					fmt.Fprintf(os.Stderr, "[wt-tac] restart failed: %v\n", err)
+					return
+				}
+				cancel() // closes the window and exits
+			}
+		}
 		err := desktop.Run(desktop.Options{
 			Title:  version.WindowTitle,
 			URL:    localURL + "/?desktop=native",
@@ -559,8 +604,23 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 			Debug:  debugWebview,
 			OnReady: func(closeFn func()) {
 				closeWinFn = closeFn
+				// Ctrl+C or SIGTERM stops the server, so take the window down with it.
+				go func() {
+					select {
+					case <-windowClosed:
+					case <-bgCtx.Done():
+						closeFn()
+					}
+				}()
 			},
+			OnTerminate: func() {
+				cancel()
+				live.Close()
+			},
+			OnToggleLAN: toggleLAN,
+			LANEnabled:  lanOn,
 		})
+		close(windowClosed)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[wt-tac] native window fallback: %v\n", err)
 			// Keep server alive if we fell back to the external browser
@@ -722,6 +782,10 @@ func runSyncAssets(explicitDir, resolvedDir string) {
 			targetDir = filepath.Join(".", "assets", "nt-map")
 		}
 	}
+	if dir := macapp.SupportDir(); dir != "" && explicitDir == "" {
+		// Changing files inside the .app breaks its signature.
+		targetDir = filepath.Join(dir, syncedAssets)
+	}
 	absTarget, err := filepath.Abs(targetDir)
 	if err == nil {
 		targetDir = absTarget
@@ -763,6 +827,17 @@ func runSyncAssets(explicitDir, resolvedDir string) {
 		os.Exit(1)
 	}
 
+	if macapp.SupportDir() != "" && explicitDir == "" && resolvedDir != "" && resolvedDir != targetDir {
+		// Start from the bundled maps, which also hold files that upstream doesn't have.
+		err := os.RemoveAll(targetDir)
+		if err == nil {
+			err = os.CopyFS(targetDir, os.DirFS(resolvedDir))
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to prepare %s: %v\n", targetDir, err)
+			os.Exit(1)
+		}
+	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to create %s: %v\n", targetDir, err)
 		os.Exit(1)
@@ -798,6 +873,12 @@ func runSyncAssets(explicitDir, resolvedDir string) {
 		fmt.Fprintf(os.Stderr, "asset sync copy failed: %v\n", walkErr)
 		os.Exit(1)
 	}
+	if explicitDir == "" {
+		if err := macapp.MarkSynced(syncedAssets, version.CleanVersion()); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to finish the asset sync: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	fmt.Printf("Synced %d asset files (excluding .dds/.git) into %s\n", copied, targetDir)
 }
 
@@ -831,6 +912,9 @@ func runSyncAircraft(explicitWTDir, assetsDir string, minBR float64) {
 	if assetsDir != "" {
 		outPaths = append(outPaths, filepath.Join(filepath.Dir(assetsDir), "aircraft_catalog.json"))
 	}
+	if dir := macapp.SupportDir(); dir != "" {
+		outPaths = []string{filepath.Join(dir, "aircraft_catalog.json")}
+	}
 	seen := map[string]bool{}
 	for _, p := range outPaths {
 		abs, _ := filepath.Abs(p)
@@ -843,6 +927,9 @@ func runSyncAircraft(explicitWTDir, assetsDir string, minBR float64) {
 			if err := os.WriteFile(abs, b, 0o644); err != nil {
 				fmt.Fprintf(os.Stderr, "Failed to write %s: %v\n", abs, err)
 			} else {
+				if merr := macapp.MarkSynced("aircraft_catalog.json", version.CleanVersion()); merr != nil {
+					fmt.Fprintf(os.Stderr, "Failed to finish the aircraft sync: %v\n", merr)
+				}
 				fmt.Printf("Wrote %d aircraft (%d KB) -> %s\n", len(catalog), len(b)/1024, abs)
 			}
 		}

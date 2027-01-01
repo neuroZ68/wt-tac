@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -375,23 +376,33 @@ func (s *Store) DispatchMap(raw map[string]any) (model.UIState, error) {
 			}
 
 		case "toggleKilled":
-			if list, ok := strSliceField(payload, "killedIds"); ok {
-				st.KilledIDs = list
-			} else if k, ok := strField(payload, "key"); ok && k != "" {
-				found := false
-				out := make([]string, 0, len(st.KilledIDs))
-				for _, x := range st.KilledIDs {
-					if x == k {
-						found = true
-					} else {
-						out = append(out, x)
-					}
+			list, hasList := strSliceField(payload, "killedIds")
+			k, _ := strField(payload, "key")
+			if k == "" {
+				if hasList {
+					st.KilledIDs = list
 				}
-				if !found {
-					out = append(out, k)
-				}
-				st.KilledIDs = out
+				break
 			}
+			// Change only this site: the sender's list may miss marks made on another device.
+			dead, ok := boolField(payload, "dead")
+			if !ok {
+				if hasList {
+					dead = slices.Contains(list, k)
+				} else {
+					dead = !slices.Contains(st.KilledIDs, k)
+				}
+			}
+			out := make([]string, 0, len(st.KilledIDs)+1)
+			for _, x := range st.KilledIDs {
+				if x != k {
+					out = append(out, x)
+				}
+			}
+			if dead {
+				out = append(out, k)
+			}
+			st.KilledIDs = out
 
 		case "ne_mark_targets":
 			act, _ := strField(payload, "op", "mode")

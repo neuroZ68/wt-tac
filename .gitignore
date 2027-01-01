@@ -12,3 +12,6 @@ Thumbs.db
 # Personal local replay dumps & session notes (never publish to GitHub)
 decoded/
 HANDOFF.md
+
+# Locally built macOS app (packaging/macos/build-app.sh)
+dist/WT-TAC.app/
