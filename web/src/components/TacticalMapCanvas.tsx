@@ -21,6 +21,7 @@ import { useTacStore } from '../store/useTacStore';
 import type { AirfieldSite, LiveObj, MapProbeResponse, NEMapBundle, SamSite } from '../types';
 import { PoiGuideHUD } from './PoiGuideHUD';
 import { SamStatusBoard } from './SamStatusBoard';
+import { canvasDpr, centerBesidePanel, useIsPhone } from '../utils/phone';
 import { renderCustomLayers, type CanvasHitItem } from '../utils/customLayers';
 import {
   abbreviateSpAA,
@@ -296,6 +297,9 @@ export const TacticalMapCanvas: React.FC = () => {
     moved: boolean;
   }>({ mode: null, startX: 0, startY: 0, startCx: 0, startCz: 0, moved: false });
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pendingCameraRef = useRef<{ cx: number; cz: number; zoom: number } | null>(null);
+  const cameraFrameRef = useRef(0);
+  const lastPointerTypeRef = useRef('mouse');
   const pinchRef = useRef<{
     startDist: number;
     startZoom: number;
@@ -407,7 +411,7 @@ export const TacticalMapCanvas: React.FC = () => {
   }, [bundle, guidedTarget, ui.myTeam, ui.killedIds, live.inMatch, live.samStatuses, live.aewStatuses]);
 
   const [size, setSize] = useState({ w: 900, h: 700 });
-  const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio || 1, 3));
+  const [dpr, setDpr] = useState(() => canvasDpr());
   const [assetTick, setAssetTick] = useState(0);
   const [cursorWorld, setCursorWorld] = useState<{ x: number; z: number } | null>(null);
   const [cursorElevM, setCursorElevM] = useState<number | null>(null);
@@ -415,6 +419,30 @@ export const TacticalMapCanvas: React.FC = () => {
   const [hovered, setHovered] = useState<{ x: number; y: number; item: CanvasHitItem } | null>(null);
   const [legendOpen, setLegendOpen] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const [tapCard, setTapCard] = useState<CanvasHitItem | null>(null);
+  const phone = useIsPhone();
+
+  useEffect(() => () => window.cancelAnimationFrame(cameraFrameRef.current), []);
+
+  // A phone has room for one panel at a time: opening one puts the others away
+  const guideActive = Boolean(poiGuide?.active);
+  useEffect(() => {
+    if (!phone || !guideActive) return;
+    setSamBoardOpen(false);
+    setDrawerOpen(false);
+    setTapCard(null);
+  }, [phone, guideActive, poiGuide?.siteKey]);
+  useEffect(() => {
+    if (!phone || !samBoardOpen) return;
+    setDrawerOpen(false);
+    setTapCard(null);
+  }, [phone, samBoardOpen]);
+  useEffect(() => {
+    if (!phone || !drawerOpen) return;
+    setSamBoardOpen(false);
+    setTapCard(null);
+  }, [phone, drawerOpen]);
+  const phoneSheetOpen = phone && (guideActive || samBoardOpen || drawerOpen);
 
   // Smooth Follow-Ownship camera when liveFollowPlayer is ON (paused during POI Guidance)
   useEffect(() => {
@@ -443,12 +471,13 @@ export const TacticalMapCanvas: React.FC = () => {
       const cur = useTacStore.getState().ui.camera;
       const g = useTacStore.getState().poiGuide;
       if (!g?.active || !g.autoZoom) return;
-      const dx = targetCam.cx - cur.cx;
-      const dz = targetCam.cz - cur.cz;
+      const [goalX, goalZ] = centerBesidePanel(targetCam.cx, targetCam.cz, targetCam.zoom, assets.spanKm);
+      const dx = goalX - cur.cx;
+      const dz = goalZ - cur.cz;
       const dzoom = targetCam.zoom - cur.zoom;
       const zoomRelErr = Math.abs(dzoom) / Math.max(targetCam.zoom, 1);
       if (Math.hypot(dx, dz) < 0.002 && zoomRelErr < 0.005) {
-        setCameraLocal(targetCam.cx, targetCam.cz, targetCam.zoom);
+        setCameraLocal(goalX, goalZ, targetCam.zoom);
         return;
       }
       const alpha = 0.22;
@@ -601,7 +630,7 @@ export const TacticalMapCanvas: React.FC = () => {
       if (nw > 0 && nh > 0) {
         setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
       }
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      const nextDpr = canvasDpr();
       setDpr((prev) => (Math.abs(prev - nextDpr) < 0.01 ? prev : nextDpr));
     };
     syncDims();
@@ -614,7 +643,7 @@ export const TacticalMapCanvas: React.FC = () => {
           setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
         }
       }
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      const nextDpr = canvasDpr();
       setDpr((prev) => (Math.abs(prev - nextDpr) < 0.01 ? prev : nextDpr));
     });
     ro.observe(el);
@@ -767,7 +796,7 @@ export const TacticalMapCanvas: React.FC = () => {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const curDpr = Math.min(window.devicePixelRatio || 1, 3);
+    const curDpr = canvasDpr();
     const cssW = Math.max(1, Math.round(canvas.clientWidth || size.w));
     const cssH = Math.max(1, Math.round(canvas.clientHeight || size.h));
     canvas.width = Math.max(1, Math.round(cssW * curDpr));
@@ -2675,12 +2704,30 @@ export const TacticalMapCanvas: React.FC = () => {
     hitsRef.current = hits;
   }, [language, ui, bundle, assets, size, dpr, assetTick, losCanvas, live, rulerCoords, rulerProbe, hoveredTargetKey, hovered, selectedAircraft, poiGuide, activePoiSub, activeSpiPos, activePoiLethalM, activePoiWeapon]);
 
+  // Several finger movements can arrive before React redraws, so gestures work from the newest camera and move it once a frame.
+  const latestCamera = () => pendingCameraRef.current ?? useTacStore.getState().ui.camera;
+  const moveCamera = (cx: number, cz: number, zoom: number) => {
+    pendingCameraRef.current = { cx, cz, zoom };
+    if (cameraFrameRef.current !== 0) return;
+    cameraFrameRef.current = window.requestAnimationFrame(() => {
+      cameraFrameRef.current = 0;
+      const next = pendingCameraRef.current;
+      pendingCameraRef.current = null;
+      if (next) setCamera(next.cx, next.cz, next.zoom);
+    });
+  };
+  const zoomAround = (sx: number, sy: number, zoom: number) => {
+    const [wx, wz] = screenToWorld(sx, sy, makeVp());
+    const nextPxPerKm = ((Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1)) * zoom;
+    moveCamera(wx - (sx - size.w / 2) / nextPxPerKm, wz + (sy - size.h / 2) / nextPxPerKm, zoom);
+  };
+
   const makeVp = (): MapViewport => ({
     minKm: assets.minKm,
     spanKm: assets.spanKm,
     w: size.w,
     h: size.h,
-    cam: ui.camera,
+    cam: latestCamera(),
   });
 
   const findHitAt = (sx: number, sy: number, extraR = 0): CanvasHitItem | null => {
@@ -2704,15 +2751,12 @@ export const TacticalMapCanvas: React.FC = () => {
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const [wx, wz] = screenToWorld(sx, sy, makeVp());
     const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    const nextZoom = Math.max(1, Math.min(320, ui.camera.zoom * factor));
+    const nextZoom = Math.max(1, Math.min(320, latestCamera().zoom * factor));
     if (poiGuide?.active && poiGuide.autoZoom) {
       setPoiGuideAutoZoom(false);
     }
-    const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
-    const nextPxPerKm = baseScale * nextZoom;
-    setCamera(wx - (sx - size.w / 2) / nextPxPerKm, wz + (sy - size.h / 2) / nextPxPerKm, nextZoom);
+    zoomAround(sx, sy, nextZoom);
   };
 
   const startPinchFromPointers = () => {
@@ -2726,7 +2770,7 @@ export const TacticalMapCanvas: React.FC = () => {
     const [anchorWx, anchorWz] = screenToWorld(midX, midY, makeVp());
     pinchRef.current = {
       startDist: dist,
-      startZoom: ui.camera.zoom,
+      startZoom: latestCamera().zoom,
       anchorWx,
       anchorWz,
     };
@@ -2745,6 +2789,7 @@ export const TacticalMapCanvas: React.FC = () => {
     }
     setCtxMenu(null);
     longPressFiredRef.current = false;
+    lastPointerTypeRef.current = e.pointerType;
 
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -2757,18 +2802,20 @@ export const TacticalMapCanvas: React.FC = () => {
     }
     if (pointersRef.current.size > 2) return;
 
+    const cam = latestCamera();
     if (e.shiftKey || rulerMode) {
       const [wx, wz] = screenToWorld(sx, sy, makeVp());
       dragRef.current = { mode: 'ruler', startX: sx, startY: sy, startCx: wx, startCz: wz, moved: false };
       setRulerCoords({ x0: wx, z0: wz, x1: wx, z1: wz });
     } else {
-      dragRef.current = { mode: 'pan', startX: sx, startY: sy, startCx: ui.camera.cx, startCz: ui.camera.cz, moved: false };
+      dragRef.current = { mode: 'pan', startX: sx, startY: sy, startCx: cam.cx, startCz: cam.cz, moved: false };
       if (e.pointerType === 'touch') {
         cancelLongPress();
         longPressTimerRef.current = window.setTimeout(() => {
           longPressTimerRef.current = null;
           if (pointersRef.current.size !== 1 || dragRef.current.moved) return;
           longPressFiredRef.current = true;
+          dragRef.current.mode = null;
           const [wx, wz] = screenToWorld(sx, sy, makeVp());
           const found = findHitAt(sx, sy, 12);
           setCtxMenu({
@@ -2806,7 +2853,7 @@ export const TacticalMapCanvas: React.FC = () => {
       const nextZoom = Math.max(1, Math.min(320, pinchRef.current.startZoom * (dist / pinchRef.current.startDist)));
       const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
       const nextPxPerKm = baseScale * nextZoom;
-      setCamera(
+      moveCamera(
         pinchRef.current.anchorWx - (midX - size.w / 2) / nextPxPerKm,
         pinchRef.current.anchorWz + (midY - size.h / 2) / nextPxPerKm,
         nextZoom,
@@ -2848,7 +2895,7 @@ export const TacticalMapCanvas: React.FC = () => {
       const dx = sx - d.startX;
       const dy = sy - d.startY;
       const threshold = isTouch ? 10 : 3;
-      if (Math.hypot(dx, dy) > threshold) {
+      if (!d.moved && Math.hypot(dx, dy) > threshold) {
         d.moved = true;
         cancelLongPress();
         if (ui.layers.liveFollowPlayer) {
@@ -2857,11 +2904,18 @@ export const TacticalMapCanvas: React.FC = () => {
         if (poiGuide?.active && poiGuide.autoZoom) {
           setPoiGuideAutoZoom(false);
         }
+        if (isTouch) {
+          // Start the pan from here so the map doesn't jump by the distance that was needed to tell a drag from a tap.
+          d.startX = sx;
+          d.startY = sy;
+          return;
+        }
       }
       if (d.moved || !isTouch) {
         const baseScale = (Math.min(size.w, size.h) * 0.94) / Math.max(assets.spanKm, 1);
-        const pxPerKm = baseScale * ui.camera.zoom;
-        setCamera(d.startCx - dx / pxPerKm, d.startCz + dy / pxPerKm, ui.camera.zoom);
+        const { zoom } = latestCamera();
+        const pxPerKm = baseScale * zoom;
+        moveCamera(d.startCx - dx / pxPerKm, d.startCz + dy / pxPerKm, zoom);
       }
       return;
     }
@@ -2877,18 +2931,22 @@ export const TacticalMapCanvas: React.FC = () => {
     cancelLongPress();
     const isTouch = e.pointerType === 'touch';
     pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size < 2) {
-      pinchRef.current = null;
+    if (pointersRef.current.size >= 2) {
+      // A third finger lifted: restart the pinch from the two that are left
+      startPinchFromPointers();
+      return;
     }
+    pinchRef.current = null;
     if (pointersRef.current.size > 0) {
       // Transition cleanly back to 1-finger pan if another finger remains down
+      setCursorWorld(null);
       const rem = Array.from(pointersRef.current.values())[0];
       dragRef.current = {
         mode: 'pan',
         startX: rem.x,
         startY: rem.y,
-        startCx: ui.camera.cx,
-        startCz: ui.camera.cz,
+        startCx: latestCamera().cx,
+        startCz: latestCamera().cz,
         moved: true,
       };
       return;
@@ -2913,12 +2971,13 @@ export const TacticalMapCanvas: React.FC = () => {
           if (found?.worldX !== undefined && found?.worldZ !== undefined) {
             if (found.targetKey) selectTarget(found.targetKey);
             setCamera(found.worldX, found.worldZ, 24);
-            setInspectorTab('inspect');
-            if (!drawerOpen) setDrawerOpen(true);
+            if (!phone) {
+              setInspectorTab('inspect');
+              if (!drawerOpen) setDrawerOpen(true);
+            }
             return;
           }
-          const [wx, wz] = screenToWorld(sx, sy, makeVp());
-          setCamera(wx, wz, Math.min(140, ui.camera.zoom * 2.2));
+          zoomAround(sx, sy, Math.min(140, latestCamera().zoom * 2.2));
           return;
         }
         lastTouchTapRef.current = { t: now, x: sx, y: sy };
@@ -2935,6 +2994,14 @@ export const TacticalMapCanvas: React.FC = () => {
         const [wx, wz] = screenToWorld(sx, sy, makeVp());
         setPoiGuideSimSpi({ xKm: wx, zKm: wz });
         if (!poiGuide.autoZoom) setPoiGuideAutoZoom(true);
+        return;
+      }
+
+      // On a phone the full inspector would cover the map, so a tap shows a small card that can open it
+      if (phone && !found?.shape) {
+        setTapCard(found);
+        if (found?.targetKey) selectTarget(found.targetKey);
+        else if (found?.afId) selectAirfield(found.afId);
         return;
       }
 
@@ -2967,6 +3034,7 @@ export const TacticalMapCanvas: React.FC = () => {
   };
 
   const handleDoubleClick: React.MouseEventHandler<HTMLCanvasElement> = (e) => {
+    if (lastPointerTypeRef.current === 'touch') return; // Safari also sends this after a double tap, which is already handled
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -3041,9 +3109,9 @@ export const TacticalMapCanvas: React.FC = () => {
       />
 
       {/* Top-Left Floating Integrated Map Bar */}
-      <div className="absolute top-3 left-3 flex flex-col gap-1.5 pointer-events-none z-10 max-w-[calc(100%-240px)]">
+      <div className="phone-map-top absolute top-3 left-3 flex flex-col gap-1.5 pointer-events-none z-10 max-w-[calc(100%-240px)]">
         <div
-          className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border backdrop-blur-md text-xs pointer-events-auto shadow-lg"
+          className="touch-bar flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border backdrop-blur-md text-xs pointer-events-auto shadow-lg"
           style={{
             backgroundColor: 'var(--glass)',
             borderColor: 'var(--border-strong)',
@@ -3135,7 +3203,7 @@ export const TacticalMapCanvas: React.FC = () => {
           <button
             onClick={() => setDrawerOpen(!drawerOpen)}
             title={drawerOpen ? translate('Hide Inspector Panel') : translate('Show Inspector Panel')}
-            className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer hover:brightness-110"
+            className="phone:-order-1 flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer hover:brightness-110"
             style={{
               backgroundColor: drawerOpen ? 'rgba(15, 23, 42, 0.9)' : 'var(--accent-soft)',
               borderColor: drawerOpen ? 'var(--border)' : 'var(--accent)',
@@ -3150,7 +3218,7 @@ export const TacticalMapCanvas: React.FC = () => {
             <button
               onClick={() => setSamBoardOpen(!samBoardOpen)}
               title={translate('Toggle Enemy SAM Liveness & Quick POI Guidance Board')}
-              className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-bold font-mono-tac cursor-pointer hover:brightness-110"
+              className="phone:-order-2 flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-bold font-mono-tac cursor-pointer hover:brightness-110"
               style={{
                 backgroundColor: samBoardOpen
                   ? 'rgba(239, 68, 68, 0.25)'
@@ -3179,7 +3247,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 }
               }}
               title="Enemy SAM pads whose exact radar coordinates are LOCKED — Click to launch pinpoint Guide POI!"
-              className="flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-extrabold font-mono-tac cursor-pointer hover:brightness-125 animate-pulse"
+              className="phone:-order-3 flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-extrabold font-mono-tac cursor-pointer hover:brightness-125 animate-pulse"
               style={{
                 backgroundColor: 'rgba(16, 185, 129, 0.24)',
                 borderColor: '#34d399',
@@ -3199,7 +3267,7 @@ export const TacticalMapCanvas: React.FC = () => {
         {/* Live 8111 AWACS Telemetry & Threat Strip (only visible when in-match) */}
         {live.inMatch && ui.layers.live8111 && (
           <div
-            className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac pointer-events-auto shadow-lg w-fit"
+            className="touch-bar flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac pointer-events-auto shadow-lg w-fit"
             style={{ backgroundColor: 'var(--glass-strong)', borderColor: '#34d399', color: '#e2e8f0' }}
           >
             <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
@@ -3299,7 +3367,7 @@ export const TacticalMapCanvas: React.FC = () => {
             <span className="text-slate-600">|</span>
             <button
               onClick={() => toggleLayer('liveFollowPlayer', !ui.layers.liveFollowPlayer)}
-              className="px-1.5 py-0.5 rounded border cursor-pointer font-bold"
+              className="phone:-order-1 px-1.5 py-0.5 rounded border cursor-pointer font-bold"
               style={{
                 backgroundColor: ui.layers.liveFollowPlayer ? 'rgba(57,255,136,0.2)' : 'transparent',
                 borderColor: ui.layers.liveFollowPlayer ? '#39ff88' : 'var(--border)',
@@ -3338,7 +3406,7 @@ export const TacticalMapCanvas: React.FC = () => {
         {/* Active External-AI Route Pill (only shown when AI published a route) */}
         {ui.activePlan && (
           <div
-            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border backdrop-blur-md text-[11px] pointer-events-auto shadow-lg flex-wrap w-fit"
+            className="touch-bar inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border backdrop-blur-md text-[11px] pointer-events-auto shadow-lg flex-wrap w-fit"
             style={{
               backgroundColor: 'rgba(8, 16, 28, 0.9)',
               borderColor: ui.layers.route === false ? 'var(--border)' : '#34d399',
@@ -3378,7 +3446,7 @@ export const TacticalMapCanvas: React.FC = () => {
       </div>
 
       {/* Top-Right Tactical Tool Strip */}
-      <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+      <div className={`phone-map-tools absolute top-3 right-3 flex items-center gap-1.5 z-10 ${phoneSheetOpen ? 'hidden' : ''}`}>
         <button
           onClick={() => {
             if (rulerMode) {
@@ -3398,7 +3466,7 @@ export const TacticalMapCanvas: React.FC = () => {
           }}
         >
           <Ruler className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">{translate('Ruler')}</span>
+          <span className="hidden md:inline phone:hidden">{translate('Ruler')}</span>
         </button>
 
         {rulerCoords && (
@@ -3457,12 +3525,12 @@ export const TacticalMapCanvas: React.FC = () => {
       </div>
 
       {/* Bottom-Left Quick Layer & Threat LOS Dock + Scale Bar */}
-      <div className="absolute bottom-12 left-3 right-3 flex flex-wrap items-end justify-between gap-2 pointer-events-none z-10">
-        <div className="flex flex-col gap-1.5 pointer-events-auto">
+      <div className={`phone-map-dock absolute bottom-12 left-3 right-3 flex flex-wrap items-end justify-between gap-2 pointer-events-none z-10 ${phoneSheetOpen ? 'hidden' : ''}`}>
+        <div className="flex flex-col gap-1.5 pointer-events-auto phone:w-full phone:pointer-events-none">
           {/* Expanded Threat LOS Altitude Pills & Color Key */}
           {ui.layers.los && (
             <div
-              className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac shadow-lg w-fit"
+              className="touch-bar phone-los-bar phone:pointer-events-auto flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border backdrop-blur-md text-[10px] font-mono-tac shadow-lg w-fit"
               style={{ backgroundColor: 'rgba(8, 16, 28, 0.92)', borderColor: '#f97316', color: '#e2e8f0' }}
             >
               <span className="text-orange-300 font-bold uppercase mr-0.5">
@@ -3495,7 +3563,7 @@ export const TacticalMapCanvas: React.FC = () => {
 
           {/* 1-Click Quick Layer Pills */}
           <div
-            className="flex flex-wrap items-center gap-1 p-1 rounded-lg border backdrop-blur-md text-[10px] shadow-lg w-fit"
+            className="touch-bar phone:pointer-events-auto flex flex-wrap items-center gap-1 p-1 rounded-lg border backdrop-blur-md text-[10px] shadow-lg w-fit"
             style={{ backgroundColor: 'var(--glass)', borderColor: 'var(--border-strong)' }}
           >
             <button
@@ -3508,7 +3576,7 @@ export const TacticalMapCanvas: React.FC = () => {
                 color: ui.layers.los ? '#fdba74' : '#94a3b8',
               }}
             >
-              {translate('Threat LOS')} <span className="opacity-50 font-mono-tac">L</span>
+              {translate('Threat LOS')} <span className="opacity-50 font-mono-tac phone:hidden">L</span>
             </button>
             <span className="h-3.5 w-px bg-slate-700" />
             {quickLayers.map((ql) => {
@@ -3525,7 +3593,7 @@ export const TacticalMapCanvas: React.FC = () => {
                   }}
                 >
                   {ql.label}
-                  {ql.hotkey && <span className="ml-1 opacity-50 font-mono-tac">{ql.hotkey}</span>}
+                  {ql.hotkey && <span className="ml-1 opacity-50 font-mono-tac phone:hidden">{ql.hotkey}</span>}
                 </button>
               );
             })}
@@ -3540,11 +3608,12 @@ export const TacticalMapCanvas: React.FC = () => {
           >
             <div className="h-1.5 border-b-2 border-l-2 border-r-2 border-cyan-300" style={{ width: scaleBar.px }} />
             <span>{scaleBar.label}</span>
+            {cursorGrid && <span className="hidden phone:inline text-cyan-300 font-bold">{cursorGrid.full}</span>}
           </div>
           <button
             onClick={() => setLegendOpen((o) => !o)}
             title={translate('Map Symbol Legend & Hotkeys')}
-            className="p-1.5 rounded-lg border backdrop-blur-md cursor-pointer"
+            className="p-1.5 phone:p-3 rounded-lg border backdrop-blur-md cursor-pointer"
             style={{
               backgroundColor: legendOpen ? 'var(--accent-soft)' : 'rgba(8, 16, 28, 0.86)',
               borderColor: legendOpen ? 'var(--accent)' : 'var(--border)',
@@ -3559,7 +3628,7 @@ export const TacticalMapCanvas: React.FC = () => {
       {/* Symbol Legend Popover */}
       {legendOpen && (
         <div
-          className="absolute bottom-24 right-3 w-64 p-3 rounded-xl border shadow-2xl text-[11px] space-y-2 z-20 backdrop-blur-md"
+          className="phone-sheet absolute bottom-24 right-3 w-64 p-3 rounded-xl border shadow-2xl text-[11px] space-y-2 z-20 backdrop-blur-md"
           style={{ backgroundColor: 'rgba(8, 16, 28, 0.96)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
         >
           <div className="flex items-center justify-between font-bold text-xs text-cyan-300">
@@ -3610,10 +3679,10 @@ export const TacticalMapCanvas: React.FC = () => {
       {/* Right-Click Context Menu */}
       {ctxMenu && (
         <div
-          className="fixed z-40 w-60 py-1 rounded-lg border shadow-2xl text-xs backdrop-blur-md"
+          className="phone-context-menu fixed z-40 w-60 py-1 rounded-lg border shadow-2xl text-xs backdrop-blur-md"
           style={{
             left: Math.max(8, Math.min(window.innerWidth - 252, ctxMenu.sx + (containerRef.current?.getBoundingClientRect().left ?? 0))),
-            top: Math.max(8, Math.min(window.innerHeight - 230, ctxMenu.sy + (containerRef.current?.getBoundingClientRect().top ?? 0))),
+            top: Math.max(8, Math.min(window.innerHeight - (phone ? 310 : 230), ctxMenu.sy + (containerRef.current?.getBoundingClientRect().top ?? 0))),
             backgroundColor: 'rgba(8, 16, 28, 0.97)',
             borderColor: 'var(--border-strong)',
             color: '#f1f5f9',
@@ -3731,7 +3800,7 @@ export const TacticalMapCanvas: React.FC = () => {
       )}
 
       {/* Precision POI Guidance Director HUD (All Stationary Targets) */}
-      {guidedTarget && activePoiSub && (
+      {guidedTarget && activePoiSub && !(phone && (drawerOpen || samBoardOpen)) && (
         <PoiGuideHUD
           target={guidedTarget}
           subTargets={guidedSubTargets}
@@ -3750,6 +3819,55 @@ export const TacticalMapCanvas: React.FC = () => {
             }
           }}
         />
+      )}
+
+      {/* Phone: what was tapped, with the map still in view */}
+      {phone && tapCard && !phoneSheetOpen && (
+        <div
+          className="phone-tap-card absolute z-20 p-2.5 rounded-xl border shadow-2xl backdrop-blur-md"
+          style={{ backgroundColor: 'var(--glass-strong)', borderColor: 'var(--accent)', color: '#f8fafc' }}
+        >
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-sm text-cyan-300 truncate">{tapCard.title}</div>
+              {tapCard.subtitle && <div className="text-xs font-mono-tac text-amber-300">{tapCard.subtitle}</div>}
+              {tapCard.body && <div className="text-xs text-slate-300 line-clamp-2">{tapCard.body}</div>}
+            </div>
+            <button
+              onClick={() => setTapCard(null)}
+              aria-label={translate('Close')}
+              className="w-10 h-10 -mt-1 -mr-1 flex items-center justify-center shrink-0 text-slate-400"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          {(tapCard.targetKey || tapCard.afId) && (() => {
+            const key = tapCard.targetKey ?? `af:${tapCard.afId}`;
+            return (
+              <div className="flex gap-2 mt-2">
+                {resolveGuidedTarget(bundle, key) && (
+                  <button
+                    onClick={() => startPoiGuide(key)}
+                    className="flex-1 h-10 rounded-lg border text-xs font-bold"
+                    style={{ backgroundColor: 'rgba(16,185,129,0.2)', borderColor: '#34d399', color: '#6ee7b7' }}
+                  >
+                    {translate('Guide POI')}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setInspectorTab('inspect');
+                    setDrawerOpen(true);
+                  }}
+                  className="flex-1 h-10 rounded-lg border text-xs font-bold"
+                  style={{ backgroundColor: 'rgba(15,23,42,0.9)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
+                >
+                  {translate('Inspect')}
+                </button>
+              </div>
+            );
+          })()}
+        </div>
       )}
 
       {/* Hover Tooltip */}
@@ -3772,7 +3890,7 @@ export const TacticalMapCanvas: React.FC = () => {
 
       {/* Bottom Live Cursor Telemetry Bar */}
       <div
-        className="absolute bottom-2.5 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border backdrop-blur-md text-[11px] font-mono-tac pointer-events-none"
+        className="phone:hidden absolute bottom-2.5 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border backdrop-blur-md text-[11px] font-mono-tac pointer-events-none"
         style={{ backgroundColor: 'var(--glass)', borderColor: 'var(--border)', color: '#cbd5e1' }}
       >
         <div className="flex items-center gap-3.5">

@@ -7,6 +7,7 @@ import {
   FolderGit2,
   Link2,
   Map as MapIcon,
+  MoreHorizontal,
   PlaySquare,
   Radio,
   Radar,
@@ -50,6 +51,7 @@ export const TopBar: React.FC = () => {
   const setDeviceSyncMode = useTacStore((s) => s.setDeviceSyncMode);
 
   const [mcpPulsing, setMcpPulsing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     if (!lastMcpPulseAt) return;
@@ -62,15 +64,15 @@ export const TopBar: React.FC = () => {
 
   return (
     <header
-      className="min-h-12 py-1 flex-wrap shrink-0 px-3 flex items-center justify-between gap-2 border-b select-none z-30"
+      className="phone-header min-h-12 py-1 flex-wrap shrink-0 px-3 flex items-center justify-between gap-2 border-b select-none z-30"
       style={{
         backgroundColor: 'var(--panel)',
         borderColor: 'var(--border)',
       }}
     >
       {/* Left: Brand + Nav Tabs */}
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-2 min-w-0 phone:flex-1">
+        <div className="flex phone:hidden items-center gap-1.5 shrink-0">
           <div
             className="w-7 h-7 rounded-md flex items-center justify-center border shadow-sm"
             style={{
@@ -97,7 +99,7 @@ export const TopBar: React.FC = () => {
         </div>
 
         <nav
-          className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0"
+          className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 phone:flex-1"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -109,8 +111,12 @@ export const TopBar: React.FC = () => {
               <button
                 key={item.id}
                 title={translate(item.label)}
-                onClick={() => setView(item.id)}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                aria-label={translate(item.label)}
+                onClick={() => {
+                  setView(item.id);
+                  setMoreOpen(false);
+                }}
+                className="phone:flex-1 phone:justify-center phone:h-9 phone:[&>svg]:size-[18px] flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                   color: active ? 'var(--accent)' : 'var(--muted)',
@@ -119,15 +125,36 @@ export const TopBar: React.FC = () => {
               >
                 {item.icon}
                 <span className="hidden 2xl:inline">{translate(item.label)}</span>
-                <span className="2xl:hidden">{translate(item.short)}</span>
+                <span className={`2xl:hidden ${active ? '' : 'phone:portrait:hidden'}`}>{translate(item.short)}</span>
               </button>
             );
           })}
         </nav>
       </div>
 
+      {/* Phones keep one row: everything on the right moves into this menu */}
+      <button
+        onClick={() => setMoreOpen((open) => !open)}
+        aria-label={translate('More')}
+        aria-expanded={moreOpen}
+        className="hidden phone:flex items-center justify-center w-11 h-10 rounded-lg border shrink-0"
+        style={{
+          backgroundColor: moreOpen ? 'var(--accent-soft)' : 'var(--surface)',
+          borderColor: moreOpen ? 'var(--accent)' : 'var(--border)',
+          color: moreOpen ? 'var(--accent)' : 'var(--text)',
+        }}
+      >
+        <MoreHorizontal className="w-5 h-5" />
+      </button>
+      {moreOpen && <div className="hidden phone:block fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />}
+
       {/* Right: Status Pills + Theme + MCP Setup */}
-      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+      <div
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('[data-closes-menu]')) setMoreOpen(false);
+        }}
+        className={`phone-menu flex flex-wrap items-center gap-1.5 shrink-0 ${moreOpen ? '' : 'phone:hidden'}`}
+      >
         {/* WT Port 8111 Indicator */}
         <button
           onClick={() => setView('live')}
@@ -138,7 +165,8 @@ export const TopBar: React.FC = () => {
                 : translate('War Thunder Port 8111 Connected (Hangar)')
               : translate('War Thunder Port 8111 Offline')
           }
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
+          data-closes-menu
+          className="hidden md:flex phone:flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: live.inMatch ? 'var(--accent-2)' : 'var(--border)',
@@ -183,7 +211,7 @@ export const TopBar: React.FC = () => {
               ? 'Solo mode: panning & switching tabs on this device will NOT move your PC (click to mirror PC)'
               : 'Sync mode: camera & active view mirror across PC and mobile devices (click for independent view on this device)'
           }
-          className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
+          className="hidden lg:flex phone:flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-mono-tac cursor-pointer transition"
           style={{
             backgroundColor: deviceSyncMode === 'independent' ? 'var(--surface)' : 'var(--accent-soft)',
             borderColor: deviceSyncMode === 'independent' ? 'var(--border)' : 'var(--accent)',
@@ -209,7 +237,7 @@ export const TopBar: React.FC = () => {
 
         {/* Theme Switcher */}
         <div
-          className="hidden xl:flex items-center rounded-md border p-0.5 text-[11px]"
+          className="hidden xl:flex phone:flex items-center rounded-md border p-0.5 text-[11px]"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -235,13 +263,14 @@ export const TopBar: React.FC = () => {
 
         {/* Version / Auto-Update Pill */}
         <button
+          data-closes-menu
           onClick={() => setUpdateModalOpen(true)}
           title={
             updateStatus?.updateAvailable
               ? `Update available: v${updateStatus.latestVersion} (click to install & restart)`
               : `WT-TAC v${appVersion} — click to check for updates`
           }
-          className={`hidden lg:flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-mono-tac font-bold cursor-pointer transition ${
+          className={`hidden lg:flex phone:flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-mono-tac font-bold cursor-pointer transition ${
             updateStatus?.updateAvailable ? 'animate-pulse' : ''
           }`}
           style={{
@@ -254,10 +283,11 @@ export const TopBar: React.FC = () => {
           <span>{updateStatus?.updateAvailable ? `v${updateStatus.latestVersion}` : `v${appVersion}`}</span>
         </button>
 
-        <span className="hidden sm:block h-4 w-px mx-0.5" style={{ backgroundColor: 'var(--border)' }} />
+        <span className="hidden sm:block phone:hidden h-4 w-px mx-0.5" style={{ backgroundColor: 'var(--border)' }} />
 
         {/* Live Co-Pilot Button */}
         <button
+          data-closes-menu
           onClick={() => setAiCopilotOpen(true)}
           title="Open Live AI Co-Pilot"
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-bold cursor-pointer transition hover:brightness-110"
@@ -268,11 +298,12 @@ export const TopBar: React.FC = () => {
           }}
         >
           <CopilotIcon className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Co-Pilot</span>
+          <span className="hidden sm:inline phone:inline">Co-Pilot</span>
         </button>
 
         {/* Prominent MCP Server Entrance (PC + LAN) */}
         <button
+          data-closes-menu
           onClick={() => openMcpModal('mcp')}
           title={
             latestMcp
@@ -289,7 +320,7 @@ export const TopBar: React.FC = () => {
           }}
         >
           <McpLinkIcon className={`w-3.5 h-3.5 ${mcpPulsing ? 'animate-pulse' : ''}`} />
-          <span className="hidden sm:inline">MCP</span>
+          <span className="hidden sm:inline phone:inline">MCP</span>
           {mcpLog.length > 0 && (
             <span
               className="px-1 rounded text-[10px] font-mono-tac"
@@ -302,6 +333,7 @@ export const TopBar: React.FC = () => {
 
         {/* Mobile Access Button (QR / Wi-Fi) */}
         <button
+          data-closes-menu
           onClick={() => openMcpModal('mobile')}
           title="Open WT-TAC on a phone or tablet over Wi-Fi/LAN"
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer transition hover:brightness-110"
@@ -312,7 +344,7 @@ export const TopBar: React.FC = () => {
           }}
         >
           <Smartphone className="w-3.5 h-3.5" style={{ color: 'var(--muted)' }} />
-          <span className="hidden md:inline">Mobile</span>
+          <span className="hidden md:inline phone:inline">Mobile</span>
         </button>
       </div>
     </header>

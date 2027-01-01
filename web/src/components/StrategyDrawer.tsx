@@ -23,6 +23,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { centerBesidePanel } from '../utils/phone';
 import { useTacStore } from '../store/useTacStore';
 import type { AircraftProfile, NEMapBundle, UnitSpec } from '../types';
 import { AgentWidgetDock } from './AgentWidgetDock';
@@ -110,6 +111,7 @@ export const StrategyDrawer: React.FC = () => {
     mapBundles[`${ui.mapId}:std`];
 
   const assets = useMemo(() => resolveMapAssetUrls(bundle, ui.mapId), [bundle, ui.mapId]);
+  const focusMap = (x: number, z: number, zoom: number) => setCamera(...centerBesidePanel(x, z, zoom, assets.spanKm), zoom);
   const killedSet = useMemo(() => new Set(ui.killedIds), [ui.killedIds]);
 
   const selectedAircraft = useMemo(
@@ -398,11 +400,11 @@ export const StrategyDrawer: React.FC = () => {
       {drawerOpen && (
         <div
           onClick={() => setDrawerOpen(false)}
-          className="fixed inset-0 bg-black/45 z-20 xl:hidden"
+          className="phone:hidden fixed inset-0 bg-black/45 z-20 xl:hidden"
         />
       )}
       <aside
-        className="fixed inset-y-12 right-0 w-[min(380px,92vw)] shadow-2xl border-l flex flex-col overflow-hidden z-30 xl:static xl:inset-auto xl:w-[360px] xl:h-full xl:shrink-0 xl:shadow-none xl:z-20"
+        className="phone-drawer fixed inset-y-12 right-0 w-[min(380px,92vw)] shadow-2xl border-l flex flex-col overflow-hidden z-30 xl:static xl:inset-auto xl:w-[360px] xl:h-full xl:shrink-0 xl:shadow-none xl:z-20"
         style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
       >
         {/* Clean 4-Tab Bar */}
@@ -523,7 +525,7 @@ export const StrategyDrawer: React.FC = () => {
                     <span>{killedSet.has(selectedTarget.key) ? translate('Restore') : translate('Mark Dead')}</span>
                   </button>
                   <button
-                    onClick={() => setCamera(selectedTarget.x, selectedTarget.z, 24)}
+                    onClick={() => focusMap(selectedTarget.x, selectedTarget.z, 24)}
                     className="px-2.5 py-1.5 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
                     style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
                   >
@@ -681,7 +683,7 @@ export const StrategyDrawer: React.FC = () => {
                         } else {
                           selectTarget(it.key);
                         }
-                        setCamera(it.x, it.z, Math.max(ui.camera.zoom, 3.0));
+                        focusMap(it.x, it.z, Math.max(ui.camera.zoom, 3.0));
                       }}
                       className="w-full text-left p-1.5 rounded border flex items-center justify-between gap-2 cursor-pointer hover:brightness-110"
                       style={{
@@ -1028,7 +1030,7 @@ export const StrategyDrawer: React.FC = () => {
                     {plan.waypoints.map((wp) => (
                       <button
                         key={wp.index}
-                        onClick={() => setCamera(wp.x, wp.z, Math.max(3, ui.camera.zoom))}
+                        onClick={() => focusMap(wp.x, wp.z, Math.max(3, ui.camera.zoom))}
                         className="w-full text-left p-1.5 rounded border flex items-center justify-between gap-2 cursor-pointer hover:brightness-110"
                         style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
                       >

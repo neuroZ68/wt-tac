@@ -24,6 +24,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { canvasDpr } from '../utils/phone';
 import { useTacStore } from '../store/useTacStore';
 import { InfoTip, SectionHeader, ToggleSwitch } from './ui/InfoTip';
 import { TacIntelIcon } from './ui/TacIcons';
@@ -180,7 +181,15 @@ export const ReplayStudio: React.FC = () => {
   const fetchMapBundle = useTacStore((s) => s.fetchMapBundle);
   const loadReplay = useTacStore((s) => s.loadReplay);
   const requestReplayAI = useTacStore((s) => s.requestReplayAI);
-  const setReplayControl = useTacStore((s) => s.setReplayControl);
+  const followPausedRef = useRef(false);
+  const applyReplayControl = useTacStore((s) => s.setReplayControl);
+  const setReplayControl = useCallback<typeof applyReplayControl>(
+    (patch) => {
+      if (patch.focusPlayerId) followPausedRef.current = false; // focusing a jet, even the same one, follows it again
+      applyReplayControl(patch);
+    },
+    [applyReplayControl],
+  );
   const toggleCustomLayer = useTacStore((s) => s.toggleCustomLayer);
   const removeCustomLayer = useTacStore((s) => s.removeCustomLayer);
   const setView = useTacStore((s) => s.setView);
@@ -203,7 +212,7 @@ export const ReplayStudio: React.FC = () => {
   const [capturedMap, setCapturedMap] = useState<CapturedMapMeta | null>(null);
   const [cam, setCam] = useState({ cx: 0, cz: 0, zoom: 1.05 });
   const [size, setSize] = useState({ w: 800, h: 600 });
-  const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio || 1, 3));
+  const [dpr, setDpr] = useState(() => canvasDpr());
   const [assetTick, setAssetTick] = useState(0);
   const [cursorWorld, setCursorWorld] = useState<{ x: number; z: number } | null>(null);
   const [hovered, setHovered] = useState<{ x: number; y: number; item: ReplayHitItem } | null>(null);
@@ -220,6 +229,10 @@ export const ReplayStudio: React.FC = () => {
     moved: false,
   });
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const camRef = useRef(cam);
+  camRef.current = cam;
+  const pendingCamRef = useRef<typeof cam | null>(null);
+  const camFrameRef = useRef(0);
   const pinchRef = useRef<{
     startDist: number;
     startZoom: number;
@@ -390,7 +403,7 @@ export const ReplayStudio: React.FC = () => {
       if (nw > 0 && nh > 0) {
         setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
       }
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      const nextDpr = canvasDpr();
       setDpr((prev) => (Math.abs(prev - nextDpr) < 0.01 ? prev : nextDpr));
     };
     syncDims();
@@ -402,7 +415,7 @@ export const ReplayStudio: React.FC = () => {
           setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
         }
       }
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      const nextDpr = canvasDpr();
       setDpr((prev) => (Math.abs(prev - nextDpr) < 0.01 ? prev : nextDpr));
     });
     ro.observe(el);
@@ -479,7 +492,14 @@ export const ReplayStudio: React.FC = () => {
   }, [activeMatch, rc.currentTimeSec, rc.filterTeam, rc.hiddenPlayers]);
 
   useEffect(() => {
+    followPausedRef.current = false;
+  }, [rc.focusPlayerId]);
+
+  useEffect(() => () => window.cancelAnimationFrame(camFrameRef.current), []);
+
+  useEffect(() => {
     if (!rc.focusPlayerId || !rc.playing) return;
+    if (followPausedRef.current || pinchRef.current) return;
     const found = activePositions.find((p) => p.track.playerId === rc.focusPlayerId);
     if (found?.sample) {
       setCam((c) => ({ ...c, cx: found.sample!.x, cz: found.sample!.z }));
@@ -603,7 +623,7 @@ export const ReplayStudio: React.FC = () => {
     if (viewMode !== '2d') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const curDpr = Math.min(window.devicePixelRatio || 1, 3);
+    const curDpr = canvasDpr();
     const cssW = Math.max(1, Math.round(canvas.clientWidth || size.w));
     const cssH = Math.max(1, Math.round(canvas.clientHeight || size.h));
     canvas.width = Math.max(1, Math.round(cssW * curDpr));
@@ -1605,6 +1625,36 @@ export const ReplayStudio: React.FC = () => {
       .slice(0, 180);
   }, [activeMatch, eventFilter, myTeam, language]);
 
+  // Several finger movements can arrive before React redraws, so gestures work from the newest camera and move it once a frame.
+  const latestCam = () => pendingCamRef.current ?? camRef.current;
+  const moveCam = (next: { cx: number; cz: number; zoom: number }) => {
+    pendingCamRef.current = next;
+    if (camFrameRef.current !== 0) return;
+    camFrameRef.current = window.requestAnimationFrame(() => {
+      camFrameRef.current = 0;
+      const pending = pendingCamRef.current;
+      pendingCamRef.current = null;
+      if (!pending) return;
+      camRef.current = pending;
+      setCam(pending);
+    });
+  };
+  const startPinch = (canvas: HTMLCanvasElement) => {
+    const [p0, p1] = Array.from(pointersRef.current.values());
+    const rect = canvas.getBoundingClientRect();
+    const start = latestCam();
+    const vp: MapViewport = {
+      minKm: bounds.minKm,
+      spanKm: bounds.spanKm,
+      w: Math.max(1, Math.round(rect.width)),
+      h: Math.max(1, Math.round(rect.height)),
+      cam: start,
+    };
+    const [anchorWx, anchorWz] = screenToWorld((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, vp);
+    pinchRef.current = { startDist: Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y)), startZoom: start.zoom, anchorWx, anchorWz };
+    dragRef.current.active = false;
+  };
+
   const handleWheel: React.WheelEventHandler<HTMLCanvasElement> = (e) => {
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1774,7 +1824,7 @@ export const ReplayStudio: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Compact Header Strip */}
         <div
-          className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="phone-replay-head px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -1807,7 +1857,7 @@ export const ReplayStudio: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="touch-bar flex items-center gap-1.5 flex-wrap">
             {/* Prominent 2D AWACS / 3D TACVIEW Switcher */}
             <div className="flex rounded-lg border p-0.5 text-[10px] font-bold" style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--surface)' }}>
               <button
@@ -1924,7 +1974,7 @@ export const ReplayStudio: React.FC = () => {
 
             <button
               onClick={() => setReplayDrawerOpen((o) => !o)}
-              className="px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer xl:hidden"
+              className="phone:-order-1 px-2 py-1 rounded border text-[10px] font-semibold cursor-pointer xl:hidden"
               style={{
                 backgroundColor: replayDrawerOpen ? 'var(--accent-soft)' : 'var(--surface)',
                 borderColor: replayDrawerOpen ? 'var(--accent)' : 'var(--border)',
@@ -1976,16 +2026,7 @@ export const ReplayStudio: React.FC = () => {
                 const sy = e.clientY - rect.top;
                 pointersRef.current.set(e.pointerId, { x: sx, y: sy });
                 if (pointersRef.current.size === 2) {
-                  const pts = Array.from(pointersRef.current.values());
-                  const cw = Math.max(1, Math.round(rect.width));
-                  const ch = Math.max(1, Math.round(rect.height));
-                  const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-                  const midX = (pts[0].x + pts[1].x) / 2;
-                  const midY = (pts[0].y + pts[1].y) / 2;
-                  const vp: MapViewport = { minKm: bounds.minKm, spanKm: bounds.spanKm, w: cw, h: ch, cam };
-                  const [anchorWx, anchorWz] = screenToWorld(midX, midY, vp);
-                  pinchRef.current = { startDist: dist, startZoom: cam.zoom, anchorWx, anchorWz };
-                  dragRef.current.active = false;
+                  startPinch(e.currentTarget);
                   return;
                 }
                 if (pointersRef.current.size > 2) return;
@@ -1993,8 +2034,8 @@ export const ReplayStudio: React.FC = () => {
                   active: true,
                   sx: e.clientX,
                   sy: e.clientY,
-                  cx: cam.cx,
-                  cz: cam.cz,
+                  cx: latestCam().cx,
+                  cz: latestCam().cz,
                   moved: false,
                 };
               }}
@@ -2016,7 +2057,7 @@ export const ReplayStudio: React.FC = () => {
                   const midY = (pts[0].y + pts[1].y) / 2;
                   const nextZoom = Math.max(0.7, Math.min(80, pinchRef.current.startZoom * (dist / pinchRef.current.startDist)));
                   const pxPerKm = ((Math.min(cw, ch) * 0.94) / bounds.spanKm) * nextZoom;
-                  setCam({
+                  moveCam({
                     cx: pinchRef.current.anchorWx - (midX - cw / 2) / pxPerKm,
                     cz: pinchRef.current.anchorWz + (midY - ch / 2) / pxPerKm,
                     zoom: nextZoom,
@@ -2024,7 +2065,7 @@ export const ReplayStudio: React.FC = () => {
                   return;
                 }
 
-                const vp: MapViewport = { minKm: bounds.minKm, spanKm: bounds.spanKm, w: cw, h: ch, cam };
+                const vp: MapViewport = { minKm: bounds.minKm, spanKm: bounds.spanKm, w: cw, h: ch, cam: latestCam() };
                 const [wx, wz] = screenToWorld(sx, sy, vp);
                 if (!isTouch || pointersRef.current.size === 1) {
                   setCursorWorld({ x: wx, z: wz });
@@ -2034,11 +2075,20 @@ export const ReplayStudio: React.FC = () => {
                   const dx = e.clientX - dragRef.current.sx;
                   const dy = e.clientY - dragRef.current.sy;
                   const threshold = isTouch ? 10 : 3;
-                  if (Math.hypot(dx, dy) > threshold) dragRef.current.moved = true;
+                  if (!dragRef.current.moved && Math.hypot(dx, dy) > threshold) {
+                    dragRef.current.moved = true;
+                    if (isTouch) {
+                      // Start the pan from here so the map doesn't jump, and stop following the jet until it is focused again
+                      followPausedRef.current = true;
+                      dragRef.current.sx = e.clientX;
+                      dragRef.current.sy = e.clientY;
+                      return;
+                    }
+                  }
                   if (dragRef.current.moved || !isTouch) {
-                    const pxPerKm = ((Math.min(cw, ch) * 0.94) / bounds.spanKm) * cam.zoom;
-                    setCam({
-                      ...cam,
+                    const pxPerKm = ((Math.min(cw, ch) * 0.94) / bounds.spanKm) * latestCam().zoom;
+                    moveCam({
+                      zoom: latestCam().zoom,
                       cx: dragRef.current.cx - dx / pxPerKm,
                       cz: dragRef.current.cz + dy / pxPerKm,
                     });
@@ -2061,7 +2111,11 @@ export const ReplayStudio: React.FC = () => {
               onPointerUp={(e) => {
                 const isTouch = e.pointerType === 'touch';
                 pointersRef.current.delete(e.pointerId);
-                if (pointersRef.current.size < 2) pinchRef.current = null;
+                if (pointersRef.current.size >= 2) {
+                  startPinch(e.currentTarget);
+                  return;
+                }
+                pinchRef.current = null;
                 if (pointersRef.current.size > 0) {
                   const rem = Array.from(pointersRef.current.values())[0];
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -2069,8 +2123,8 @@ export const ReplayStudio: React.FC = () => {
                     active: true,
                     sx: rem.x + rect.left,
                     sy: rem.y + rect.top,
-                    cx: cam.cx,
-                    cz: cam.cz,
+                    cx: latestCam().cx,
+                    cz: latestCam().cz,
                     moved: true,
                   };
                   return;
@@ -2179,9 +2233,9 @@ export const ReplayStudio: React.FC = () => {
           )}
 
           {/* Bottom-Left Quick Layer Bar + Scale Bar + Legend */}
-          <div className="absolute bottom-8 left-2.5 right-2.5 flex items-end justify-between gap-2 pointer-events-none z-10">
+          <div className="phone-replay-dock absolute bottom-8 left-2.5 right-2.5 flex items-end justify-between gap-2 pointer-events-none z-10">
             <div
-              className="flex flex-wrap items-center gap-0.5 p-1 rounded-lg border backdrop-blur-md text-[9.5px] pointer-events-auto shadow-lg min-w-0 max-w-full"
+              className="touch-bar flex flex-wrap items-center gap-0.5 p-1 rounded-lg border backdrop-blur-md text-[9.5px] pointer-events-auto shadow-lg min-w-0 max-w-full"
               style={{ backgroundColor: 'rgba(8, 16, 28, 0.90)', borderColor: 'var(--border-strong)' }}
             >
               {[
@@ -2303,7 +2357,7 @@ export const ReplayStudio: React.FC = () => {
           {/* Symbol Legend Popover */}
           {legendOpen && (
             <div
-              className="absolute bottom-20 right-3 w-64 p-3 rounded-xl border shadow-2xl text-[10px] space-y-2 z-20 backdrop-blur-md"
+              className="phone-sheet absolute bottom-20 right-3 w-64 p-3 rounded-xl border shadow-2xl text-[10px] space-y-2 z-20 backdrop-blur-md"
               style={{ backgroundColor: 'rgba(8, 16, 28, 0.96)', borderColor: 'var(--border-strong)', color: '#e2e8f0' }}
             >
               <div className="flex items-center justify-between font-bold text-xs text-cyan-300">
@@ -2325,7 +2379,7 @@ export const ReplayStudio: React.FC = () => {
 
           {/* Bottom Cursor Telemetry Strip */}
           <div
-            className="absolute bottom-1.5 left-2.5 right-2.5 flex items-center justify-between px-2.5 py-1 rounded border text-[10px] font-mono-tac pointer-events-none"
+            className="phone:hidden absolute bottom-1.5 left-2.5 right-2.5 flex items-center justify-between px-2.5 py-1 rounded border text-[10px] font-mono-tac pointer-events-none"
             style={{ backgroundColor: 'rgba(8, 16, 28, 0.84)', borderColor: 'var(--border)', color: '#cbd5e1' }}
           >
             <div className="flex items-center gap-3">
@@ -2370,23 +2424,23 @@ export const ReplayStudio: React.FC = () => {
 
         {/* Bottom Scrubber + Synchronized Energy Chart */}
         <div
-          className="border-t p-2 space-y-1.5 shrink-0"
+          className="phone-replay-time border-t p-2 space-y-1.5 shrink-0"
           style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 phone:portrait:flex-wrap">
             <button
               onClick={() => setReplayControl({ playing: !rc.playing })}
-              className="w-8 h-8 rounded-lg flex items-center justify-center border cursor-pointer shrink-0"
+              className="w-8 h-8 phone:w-11 phone:h-11 rounded-lg flex items-center justify-center border cursor-pointer shrink-0"
               style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
             >
               {rc.playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
-            <span className="font-mono-tac text-xs font-bold w-24 shrink-0">
+            <span className="font-mono-tac text-xs font-bold w-24 phone:w-auto phone:whitespace-nowrap shrink-0">
               {formatClock(rc.currentTimeSec)} / {formatClock(durationS)}
             </span>
 
             {/* Scrubber Track with Pre-Join Shading + Event Ticks + Agent Annotations */}
-            <div className="relative flex-1 h-7 flex items-center">
+            <div className="relative flex-1 h-7 phone:h-11 phone:portrait:order-last phone:portrait:basis-full flex items-center">
               {firstActiveSec > 15 && (
                 <div
                   className="absolute left-0 top-1 bottom-1 rounded-l pointer-events-none"
@@ -2439,7 +2493,7 @@ export const ReplayStudio: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-center gap-0.5 rounded border p-0.5 text-[10px] font-mono-tac shrink-0" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+            <div className="touch-bar phone:min-w-0 phone:portrait:flex-1 flex items-center gap-0.5 rounded border p-0.5 text-[10px] font-mono-tac shrink-0" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
               {SPEED_OPTIONS.map((sp) => (
                 <button
                   key={sp}
@@ -2457,7 +2511,7 @@ export const ReplayStudio: React.FC = () => {
           </div>
 
           <div
-            className="relative h-14 rounded border overflow-hidden cursor-pointer"
+            className="relative h-14 phone:h-10 phone:landscape:hidden rounded border overflow-hidden cursor-pointer"
             style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
@@ -2498,11 +2552,11 @@ export const ReplayStudio: React.FC = () => {
       {replayDrawerOpen && (
         <div
           onClick={() => setReplayDrawerOpen(false)}
-          className="fixed inset-0 bg-black/45 z-20 xl:hidden"
+          className="phone:hidden fixed inset-0 bg-black/45 z-20 xl:hidden"
         />
       )}
       <aside
-        className={`${replayDrawerOpen ? 'flex' : 'hidden xl:flex'} fixed inset-y-12 right-0 w-[min(380px,92vw)] shadow-2xl border-l flex-col overflow-hidden z-30 xl:static xl:inset-auto xl:w-96 xl:shrink-0 xl:shadow-none xl:z-auto`}
+        className={`${replayDrawerOpen ? 'flex' : 'hidden xl:flex'} phone-drawer fixed inset-y-12 right-0 w-[min(380px,92vw)] shadow-2xl border-l flex-col overflow-hidden z-30 xl:static xl:inset-auto xl:w-96 xl:shrink-0 xl:shadow-none xl:z-auto`}
         style={{ backgroundColor: 'var(--panel)', borderColor: 'var(--border)' }}
       >
         <div

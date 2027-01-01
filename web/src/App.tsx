@@ -36,7 +36,7 @@ export const App: React.FC = () => {
     >
       <TopBar />
 
-      <main className="flex-1 flex min-h-0 overflow-hidden relative">
+      <main className={`flex-1 flex min-h-0 overflow-hidden relative ${activeView === 'tactical' ? '' : 'phone-safe-sides'}`}>
         {activeView === 'tactical' && (
           <>
             <TacticalMapCanvas />
@@ -55,7 +55,7 @@ export const App: React.FC = () => {
 
       {/* Live Toast Notifications (e.g. replay_indexed) */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+        <div className="phone-toasts fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
           {toasts.map((t) => (
             <div
               key={t.id}
