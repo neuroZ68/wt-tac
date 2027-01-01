@@ -3,9 +3,11 @@ package live8111
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +25,10 @@ const (
 	pollMenuInterval    = 1 * time.Second
 	pollMatchInterval   = 250 * time.Millisecond
 	httpTimeout         = 500 * time.Millisecond
+
+	// A busy game sometimes answers one poll too late. Keep the last live state for up
+	// to this many timeouts in a row before showing the feed as offline.
+	maxPollTimeouts = 4
 )
 
 // Poller polls War Thunder's read-only localhost:8111 HTTP telemetry API.
@@ -34,6 +40,7 @@ type Poller struct {
 
 	mu                sync.RWMutex
 	latest            model.LiveState
+	pollTimeouts      int
 	capturedKeys      map[string]bool
 	matchBoundsKey    string
 	lastEvtID         int
@@ -604,6 +611,18 @@ func (p *Poller) PollOnce(ctx context.Context) model.LiveState {
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	rawMapInfo, err := p.getRawJSON(ctx, "/map_info.json")
+	p.mu.Lock()
+	var netErr net.Error
+	if err != nil && ctx.Err() == nil && p.latest.Connected && errors.As(err, &netErr) && netErr.Timeout() {
+		p.pollTimeouts++
+		if p.pollTimeouts < maxPollTimeouts {
+			st := p.latest
+			p.mu.Unlock()
+			return st
+		}
+	}
+	p.pollTimeouts = 0
+	p.mu.Unlock()
 	if err != nil {
 		st := model.LiveState{
 			Connected: false,

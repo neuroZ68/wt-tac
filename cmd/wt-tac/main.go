@@ -420,7 +420,7 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 	}
 
 	// Start Live 8111 Poller with automatic map/mirror/team switching
-	var lastAutoSig string
+	liveSync := &autoSync{store: store}
 	var lastResumedToastID string
 	go live.Start(bgCtx, func(st model.LiveState) {
 		if st.InMatch && st.ResumedSession && st.LogSessionID != "" && st.LogSessionID != lastResumedToastID {
@@ -435,36 +435,8 @@ func runServe(assetsDir, cacheDir string, extraDirs []string, bindHost string, p
 				"level":   "info",
 			})
 		}
-		if !st.InMatch {
-			lastAutoSig = ""
-		} else if st.MatchSignature != "" && st.DetectedID != "" {
-			uiSnap := store.Snapshot()
-			if !uiSnap.Layers.LiveAutoSync {
-				lastAutoSig = ""
-			} else if st.MatchSignature != lastAutoSig {
-				lastAutoSig = st.MatchSignature
-				payload := map[string]any{
-					"action":      "setMap",
-					"mapId":       st.DetectedID,
-					"mirror":      st.DetectedMirror,
-					"resetKilled": true,
-					"resetCamera": uiSnap.MapID != st.DetectedID,
-				}
-				if st.DetectedMyTeam == 1 || st.DetectedMyTeam == 2 {
-					payload["myTeam"] = st.DetectedMyTeam
-				}
-				_, _ = store.DispatchMap(payload)
-				msg := st.DetectedMapName
-				if msg == "" {
-					msg = st.DetectedID
-				}
-				store.Broadcast("toast", map[string]any{
-					"title":   "Live 8111 Auto-Sync",
-					"message": msg,
-					"level":   "success",
-				})
-			}
-		}
+		liveSync.observe(st, time.Now())
+		st.MatchSeq = liveSync.matches
 		store.Broadcast("live_update", st)
 	})
 

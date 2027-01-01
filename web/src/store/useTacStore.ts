@@ -863,7 +863,7 @@ export const useTacStore = create<TacStore>((set, get) => ({
     const exists = prev.includes(key);
     const next = exists ? prev.filter((k) => k !== key) : [...prev, key];
     set((s) => ({ ui: { ...s.ui, killedIds: next } }));
-    void get().dispatch('toggleKilled', { key, killedIds: next });
+    void get().dispatch('toggleKilled', { key, dead: !exists });
     if (get().ui.layers.los) {
       void get().fetchLOS();
     }

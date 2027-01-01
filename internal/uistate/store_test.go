@@ -246,3 +246,26 @@ func TestReplayControlMunitionsAnd3D(t *testing.T) {
 		t.Fatalf("expected showOrdnance=false when munitionMode=off, got %+v", snap.ReplayControl)
 	}
 }
+
+func TestToggleKilledKeepsOtherDevicesMarks(t *testing.T) {
+	s := NewStore()
+	mark := func(p map[string]any) []string {
+		p["action"] = "toggleKilled"
+		snap, _ := s.DispatchMap(p)
+		return snap.KilledIDs
+	}
+	mark(map[string]any{"key": "mac", "dead": true})
+	// An older page still sends its whole list, here without the Mac's mark.
+	if got := mark(map[string]any{"key": "phone", "killedIds": []any{"phone"}}); len(got) != 2 {
+		t.Fatalf("phone overwrote the Mac's mark: %v", got)
+	}
+	if got := mark(map[string]any{"key": "mac", "dead": true}); len(got) != 2 {
+		t.Fatalf("marking a dead site again changed it: %v", got)
+	}
+	if got := mark(map[string]any{"key": "phone", "killedIds": []any{}}); len(got) != 1 || got[0] != "mac" {
+		t.Fatalf("unmark removed the wrong site: %v", got)
+	}
+	if got := mark(map[string]any{"key": "mac", "dead": false}); len(got) != 0 {
+		t.Fatalf("unmark failed: %v", got)
+	}
+}
