@@ -1,6 +1,7 @@
 import { translate, categoryLabel, type Message, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Compass,
   Crosshair,
   Eye,
@@ -3094,6 +3095,22 @@ export const TacticalMapCanvas: React.FC = () => {
               {translate('RED')}
             </button>
           </div>
+
+          {!isLiveWTMode && (
+            <button
+              onClick={() => setMap(ui.mapId, !ui.mirror, ui.myTeam === 1 ? 2 : 1)}
+              title="Flip Side in 1 click (swaps Std/Mirror AND BLU/RED together — locks live 8111 tracking to the right faction for this match)"
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[11px] font-bold cursor-pointer hover:brightness-125"
+              style={{
+                backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                borderColor: 'var(--border)',
+                color: '#cbd5e1',
+              }}
+            >
+              <ArrowLeftRight className="w-3 h-3 text-sky-300" />
+              <span className="hidden md:inline">Flip</span>
+            </button>
+          )}
 
           {!isLiveWTMode && bundle?.dataVersion && (
             <span

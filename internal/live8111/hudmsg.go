@@ -188,6 +188,27 @@ type parsedHudDamage struct {
 	RawKiller string
 }
 
+// matchFactionShipTarget identifies unambiguous Nuclear Escalation naval vessels
+// in /hudmsg damage lines (Team 1 = REDFOR PLAN/USSR, Team 2 = BLUFOR USN/NATO)
+// for instant live team auto-correction.
+func matchFactionShipTarget(target string) (team int, canonical string, ok bool) {
+	low := strings.ToLower(strings.TrimSpace(target))
+	if low == "" {
+		return 0, "", false
+	}
+	for _, tok := range []string{"type 052", "type 054", "type 055", "fujian", "sovremenny", "krivak", "pr. 956", "pr. 1135", "kuznetsov"} {
+		if strings.Contains(low, tok) {
+			return 1, target, true
+		}
+	}
+	for _, tok := range []string{"oliver hazard perry", "arleigh burke", "uss halsey", "ticonderoga", "gerald r. ford", "nimitz", "uss "} {
+		if strings.Contains(low, tok) {
+			return 2, target, true
+		}
+	}
+	return 0, "", false
+}
+
 // matchAewTarget matches long-range Early Warning Radar destructions in /hudmsg.
 func matchAewTarget(target string) (team int, canonical string, ok bool) {
 	low := strings.ToLower(strings.TrimSpace(target))
@@ -316,6 +337,32 @@ func ParseHudDamageLine(msg string) (parsedHudDamage, bool) {
 				Target:    target,
 				RawTarget: target,
 			}, true
+		}
+		if shipTeam, shipCanon, ok := matchFactionShipTarget(target); ok {
+			return parsedHudDamage{
+				Kind:   "ship_destroyed",
+				Sam:    samSystemSpec{Canonical: shipCanon, Team: shipTeam},
+				Actor:  actor,
+				Target: target,
+				RawTarget: target,
+			}, true
+		}
+	}
+
+	// Also detect local-player hits on unambiguous faction warships ("severely damaged" / "set afire")
+	for _, verb := range []string{" severely damaged ", " set afire "} {
+		if idx := strings.Index(clean, verb); idx > 0 {
+			actor := strings.TrimSpace(clean[:idx])
+			target := strings.TrimSpace(clean[idx+len(verb):])
+			if shipTeam, shipCanon, ok := matchFactionShipTarget(target); ok {
+				return parsedHudDamage{
+					Kind:      "ship_hit",
+					Sam:       samSystemSpec{Canonical: shipCanon, Team: shipTeam},
+					Actor:     actor,
+					Target:    target,
+					RawTarget: target,
+				}, true
+			}
 		}
 	}
 

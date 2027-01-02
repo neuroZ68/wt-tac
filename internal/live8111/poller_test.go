@@ -1118,8 +1118,11 @@ func TestInferTeamFromCraftKillstreakNeutral(t *testing.T) {
 			t.Errorf("InferTeamFromCraft(%q) = %d, want 0 (neutral)", c, got)
 		}
 	}
-	if got := InferTeamFromCraft("su_30mkm"); got != 1 {
-		t.Errorf("InferTeamFromCraft(\"su_30mkm\") = %d, want 1 (REDFOR)", got)
+	if got := InferTeamFromCraft("su_30mkm"); got != 2 {
+		t.Errorf("InferTeamFromCraft(\"su_30mkm\") = %d, want 2 (Japan/Malaysia BLUFOR)", got)
+	}
+	if got := InferTeamFromCraft("su_30sm2"); got != 1 {
+		t.Errorf("InferTeamFromCraft(\"su_30sm2\") = %d, want 1 (REDFOR)", got)
 	}
 }
 

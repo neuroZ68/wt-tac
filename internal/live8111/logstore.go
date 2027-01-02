@@ -150,6 +150,7 @@ type ActiveMatchCheckpoint struct {
 	HudClockSec       int                                 `json:"hudClockSec"`
 	LastMatchCraft    string                              `json:"lastMatchCraft,omitempty"`
 	LastMatchTeamHint int                                 `json:"lastMatchTeamHint,omitempty"`
+	LastMatchTeamSrc  int                                 `json:"lastMatchTeamSrc,omitempty"`
 	LastMatchMapKey   string                              `json:"lastMatchMapKey,omitempty"`
 	ConfirmedMatch    *DetectedMatch                      `json:"confirmedMatch,omitempty"`
 	HotSams           map[string]model.LiveHotSam         `json:"hotSams,omitempty"`

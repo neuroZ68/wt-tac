@@ -31,8 +31,11 @@ type HintAwareMatcher interface {
 	GetBundle(mapID string, mirror bool) *model.NEMapBundle
 }
 
-// InferTeamFromCraft returns the Nuclear Escalation faction team (1=REDFOR, 2=BLUFOR, 0=unknown)
-// from War Thunder's /indicators "type" aircraft model string (e.g. "su_30sm2", "j_15t", "f_15ex").
+// InferTeamFromCraft returns the default Nuclear Escalation faction prior (1=REDFOR, 2=BLUFOR, 0=unknown)
+// from War Thunder's /indicators "type" vehicle model string (e.g. "su_30sm2", "su_30mkm", "rafale_c_f3").
+// Note: Nuclear Escalation matchmaker can place minor nations (France, Japan, UK, Italy, Sweden, etc.)
+// on either side; Poller treats craft inference as a soft prior that live /hudmsg ground-truth
+// events or a 1-click user Flip can override at any time.
 func InferTeamFromCraft(craft string) int {
 	c := strings.ToLower(strings.TrimSpace(craft))
 	if c == "" {
@@ -42,25 +45,66 @@ func InferTeamFromCraft(craft string) int {
 	if strings.Contains(c, "killstreak") {
 		return 0
 	}
-	// Explicit nation suffixes take priority for export aircraft (e.g. German MiG-29G, ROC F-16 MLU).
-	for _, tok := range []string{"_china", "_cn", "_plaa", "_ussr", "_ru", "f_16a_block_20_mlu", "mirage_2000_5ei"} {
+
+	// Ground vehicles (/indicators "type": "tankModels/jp_type_10", "tankModels/fr_leclerc", etc.)
+	if strings.HasPrefix(c, "tankmodels/") {
+		tm := strings.TrimPrefix(c, "tankmodels/")
+		for _, pfx := range []string{"ussr_", "cn_", "china_"} {
+			if strings.HasPrefix(tm, pfx) {
+				return 1
+			}
+		}
+		for _, pfx := range []string{"us_", "usa_", "germ_", "uk_", "fr_", "jp_", "it_", "sw_", "il_"} {
+			if strings.HasPrefix(tm, pfx) {
+				return 2
+			}
+		}
+		return 0
+	}
+
+	// Explicit REDFOR export / China / USSR markers (checked before BLUFOR export & generic prefixes)
+	for _, tok := range []string{
+		"_china", "_cn", "_plaa", "_ussr", "_russia",
+		"su_22m4_iriaf",
+		"f_16a_block_20_mlu", "f_16a_block_72v", "mirage_2000_5ei", "f_6c_pakistan", "a_5c",
+	} {
 		if strings.Contains(c, tok) {
 			return 1
 		}
 	}
-	for _, tok := range []string{"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan", "_sweden", "_israel", "_hungary", "_finland", "_poland", "_belgium", "_netherlands", "_norway", "_canada", "_australia", "_spain", "_switzerland", "_south_africa", "mig_29g", "mig_29_9_12_g", "su_22um3k"} {
+	if strings.HasSuffix(c, "_ru") {
+		return 1
+	}
+
+	// Explicit BLUFOR export / minor-nation airframes (including Soviet-designed jets operated by
+	// Japan, Germany, Britain, Italy, Israel, Hungary, Poland, etc.) MUST be checked BEFORE generic su_/mig_!
+	for _, tok := range []string{
+		"_germany", "_ger", "_usa", "_uk", "_britain", "_france", "_italy", "_japan",
+		"_sweden", "_israel", "_hungary", "_finland", "_poland", "_belgium", "_netherlands",
+		"_norway", "_canada", "_australia", "_spain", "_switzerland", "_south_africa",
+		"_thailand", "_malaysia", "_indonesia", "_india", "_uae", "_brazil", "_raaf",
+		// Specific export Soviet-designed airframes in BLUFOR tech trees (no nation suffix in ID)
+		"su_30mkm", "mig_29n", // Japan (Malaysia)
+		"mig_29k_india", "mig-21_bison", "mig_21_bison", // Britain (India)
+		"mig_29g", "mig_29_9_12g", "mig_29_9_12_g", "mig-21_bis_lazur", "mig-21_bis_sau",
+		"mig-21_mf", "mig-21_sps_k", "mig_23bn", "mig_23mla", "su_22um3k", "su_22m4", // Germany
+		"mig_29_9_12_sniper", // Italy (Romania)
+		"mig_21_2000_iaf",    // Israel
+	} {
 		if strings.Contains(c, tok) {
 			return 2
 		}
 	}
 
-	// Standard BLUFOR airframes (Team 2) — checked before generic j_ so jas39 / saab_j35 stay BLUFOR.
+	// Standard BLUFOR airframes (Team 2) — checked before generic j_ so jas39 / jaguar / saab stay BLUFOR.
 	for _, pfx := range []string{
-		"f_", "f-", "fa_", "fa-", "ef_2000", "ef-2000", "eurofighter", "typhoon",
-		"rafale", "mirage", "saab_", "jas39", "jas_39", "gripen", "tornado",
-		"harrier", "av_8", "av-8", "a_10", "a-10", "a_7", "a_6", "a_4", "kfir",
+		"f_", "f-", "fa_", "fa-", "cf_", "ef_2000", "ef-2000", "eurofighter", "typhoon",
+		"rafale", "mirage", "jaguar", "super_etendard", "etendard", "mystere", "vautour", "ouragan",
+		"alpha_jet", "nf_5", "saab_", "jas39", "jas_39", "gripen", "tornado",
+		"harrier", "sea_harrier", "av_8", "av-8", "buccaneer", "hawk_200", "hawk_209", "hunter_",
+		"a_10", "a-10", "a_7", "a_6", "a_4", "kfir", "nesher", "amx", "m_346",
 		"ah_", "ah-", "tiger_", "lynx", "rooivalk", "a129", "mangusta", "mh_60",
-		"f14", "f15", "f16", "f18", "f20", "f22", "f35", "b_52", "b_1", "b_2",
+		"f1", "f8u", "f14", "f15", "f16", "f18", "f20", "f22", "f35", "t2", "b_52", "b_1", "b_2",
 	} {
 		if strings.HasPrefix(c, pfx) {
 			return 2

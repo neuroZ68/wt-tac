@@ -23,6 +23,12 @@ const (
 	pollMenuInterval    = 1 * time.Second
 	pollMatchInterval   = 250 * time.Millisecond
 	httpTimeout         = 500 * time.Millisecond
+
+	// Team hint confidence tiers (higher tier overrides lower tier; manual user flip never overwritten).
+	teamHintNone         = 0
+	teamHintCraft        = 1 // Soft prior from /indicators aircraft/tank model
+	teamHintHudConfirmed = 2 // Ground truth proved from /hudmsg + friendly/enemy telemetry
+	teamHintManual       = 3 // Explicit user click on Mirror / BLU / RED / Flip Side
 )
 
 // Poller polls War Thunder's read-only localhost:8111 HTTP telemetry API.
@@ -41,6 +47,7 @@ type Poller struct {
 	hudBootstrapped   bool
 	lastMatchCraft    string
 	lastMatchTeamHint int
+	lastMatchTeamSrc  int
 	lastMatchMapKey   string
 	confirmedMatch    *DetectedMatch
 	liveWTStreak      int
@@ -126,6 +133,7 @@ func (p *Poller) resetMatchTrackersLocked() {
 	p.lastEvtTime = 0
 	p.lastMatchCraft = ""
 	p.lastMatchTeamHint = 0
+	p.lastMatchTeamSrc = teamHintNone
 	p.lastMatchMapKey = ""
 	p.confirmedMatch = nil
 	p.liveWTStreak = 0
@@ -231,6 +239,7 @@ func (p *Poller) restoreCheckpointLocked(cp *ActiveMatchCheckpoint) {
 	p.hudClockSec = cp.HudClockSec
 	p.lastMatchCraft = cp.LastMatchCraft
 	p.lastMatchTeamHint = cp.LastMatchTeamHint
+	p.lastMatchTeamSrc = cp.LastMatchTeamSrc
 	p.lastMatchMapKey = cp.LastMatchMapKey
 	if cp.ConfirmedMatch != nil {
 		cm := *cp.ConfirmedMatch
@@ -367,6 +376,7 @@ func (p *Poller) buildCheckpointLocked(savedAtMs int64, st model.LiveState) Acti
 		HudClockSec:       p.hudClockSec,
 		LastMatchCraft:    p.lastMatchCraft,
 		LastMatchTeamHint: p.lastMatchTeamHint,
+		LastMatchTeamSrc:  p.lastMatchTeamSrc,
 		LastMatchMapKey:   p.lastMatchMapKey,
 		AewKillsTotal:     p.aewKillsTotal,
 		LastLiveState:     st,
@@ -833,11 +843,12 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 
 		p.mu.RLock()
 		hint := p.lastMatchTeamHint
+		hintSrc := p.lastMatchTeamSrc
 		prevMatch := p.confirmedMatch
 		cachedSpan := p.lastValidSpanX
 		cachedMinX, cachedMaxX, cachedMinZ, cachedMaxZ := p.lastValidMinX, p.lastValidMaxX, p.lastValidMinZ, p.lastValidMaxZ
 		p.mu.RUnlock()
-		if craftNow != "" {
+		if craftNow != "" && hintSrc <= teamHintCraft {
 			if h := InferTeamFromCraft(craftNow); h != 0 {
 				hint = h
 			}
@@ -1021,8 +1032,12 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 	p.mu.Lock()
 	if craftNow != "" {
 		p.lastMatchCraft = craftNow
-		if hint := InferTeamFromCraft(craftNow); hint != 0 {
-			p.lastMatchTeamHint = hint
+		// Craft inference is only a soft prior: never overwrite HUD-confirmed proof or manual user side selection!
+		if p.lastMatchTeamSrc <= teamHintCraft {
+			if hint := InferTeamFromCraft(craftNow); hint != 0 {
+				p.lastMatchTeamHint = hint
+				p.lastMatchTeamSrc = teamHintCraft
+			}
 		}
 	}
 	st.PlayerCraft = p.lastMatchCraft
@@ -1290,10 +1305,21 @@ func (p *Poller) processPollPayload(payload pollRawPayload, isReplay bool) model
 			if hm, ok := p.Matcher.(HintAwareMatcher); ok {
 				det := hm.MatchLiveWithHint(st.MapMinKm, st.MapMaxKm, st.MapSpanKm, st.Objects, p.lastMatchTeamHint)
 				if det.Mode == "nuclear_escalation" {
+					prevChangedSide := p.confirmedMatch != nil && (p.confirmedMatch.Mirror != det.Mirror || p.confirmedMatch.MyTeam != det.MyTeam)
 					cp := det
 					p.confirmedMatch = &cp
 					p.liveWTStreak = 0
 					confirmedChanged = true
+					if prevChangedSide {
+						p.hotSams = map[string]model.LiveHotSam{}
+						p.samDamage = map[string]*samDamageRec{}
+						p.aewDamage = map[string]*aewDamageRec{}
+						p.aewKillsTotal = 0
+						p.sysKills = map[string]*sysKillRec{}
+						if p.samRotations != nil {
+							p.samRotations.reset()
+						}
+					}
 				}
 				st.DetectedID = det.MapID
 				st.DetectedMirror = det.Mirror
@@ -1578,6 +1604,17 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 	didReset := idReset || clockReset
 	if didReset {
 		p.resetBattleTrackersLocked()
+		// Clear previous match team/side state so a back-to-back match on a same-size map
+		// never inherits the previous match's team hint or manual override!
+		p.lastMatchTeamHint = 0
+		p.lastMatchTeamSrc = teamHintNone
+		p.confirmedMatch = nil
+		if st.PlayerCraft != "" {
+			if h := InferTeamFromCraft(st.PlayerCraft); h != 0 {
+				p.lastMatchTeamHint = h
+				p.lastMatchTeamSrc = teamHintCraft
+			}
+		}
 		if idReset {
 			p.lastDmgID = 0
 			p.lastDmgMsg = ""
@@ -1641,6 +1678,34 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 
 		switch parsed.Kind {
 		case "sam_kill_air":
+			// Ground-truth team auto-correction BEFORE enemyTeam filter:
+			// If a vanished BLUE (friendly) aircraft blip (or the local player) was just shot down
+			// by an unambiguous faction SAM (S-300/Buk/Pantsir vs SAMP-T/Patriot/Type 03/ItO),
+			// that proves enemyTeam == parsed.Sam.Team and overrides any soft craft-based prior!
+			if !skipSpatialAttr && p.lastMatchTeamSrc < teamHintManual && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) && enemyTeam != parsed.Sam.Team {
+				checkBundle := bundle
+				if hm, ok := p.Matcher.(HintAwareMatcher); ok && st.DetectedID != "" && st.DetectedID != "live_wt" {
+					if flipped := hm.GetBundle(st.DetectedID, !st.DetectedMirror); flipped != nil {
+						checkBundle = flipped
+					}
+				}
+				if vx, vz, isPl, gotPos := p.blips.consumeNearestVanished(checkBundle, parsed.Sam.Team, parsed.Sam, now); gotPos {
+					confirmed := isPl
+					if !confirmed && checkBundle != nil {
+						if _, _, distKm, matched := findNearestMatchingSamSite(checkBundle, parsed.Sam.Team, parsed.Sam, vx, vz); matched && distKm <= parsed.Sam.MaxRangeKm+12 {
+							confirmed = true
+						}
+					}
+					if confirmed {
+						p.lastMatchTeamHint = 3 - parsed.Sam.Team
+						p.lastMatchTeamSrc = teamHintHudConfirmed
+						enemyTeam = parsed.Sam.Team
+						reMatchNeeded = true
+						bundle = checkBundle
+					}
+				}
+			}
+
 			isEnemySam := enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam
 			if isEnemySam {
 				death := model.LiveSamDeath{
@@ -1659,10 +1724,10 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 						death.ZKm = round3(vz)
 						death.IsPlayer = isPl
 
-						// Self-correct team hint if player craft wasn't known yet:
-						// a vanished blue (friendly) aircraft killed by a known-faction SAM reveals enemyTeam!
-						if p.lastMatchTeamHint == 0 && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) {
+						// Upgrade soft craft prior to confirmed ground truth whenever a vanished friendly blip matches!
+						if p.lastMatchTeamSrc < teamHintHudConfirmed && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) {
 							p.lastMatchTeamHint = 3 - parsed.Sam.Team
+							p.lastMatchTeamSrc = teamHintHudConfirmed
 							enemyTeam = parsed.Sam.Team
 							reMatchNeeded = true
 						}
@@ -1759,6 +1824,31 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 			}
 
 		case "sam_destroyed":
+			// Ground-truth team auto-correction BEFORE enemyTeam filter:
+			// If the LOCAL PLAYER destroys a known-faction SAM (or a spotted enemy blip vanishes on it),
+			// that proves enemyTeam == parsed.Sam.Team and overrides any soft craft prior!
+			if !skipSpatialAttr && p.lastMatchTeamSrc < teamHintManual && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) && enemyTeam != parsed.Sam.Team {
+				proved := isLocalPlayerHudActor(parsed.Actor, st.PlayerCraft)
+				checkBundle := bundle
+				if hm, ok := p.Matcher.(HintAwareMatcher); ok && st.DetectedID != "" && st.DetectedID != "live_wt" {
+					if flipped := hm.GetBundle(st.DetectedID, !st.DetectedMirror); flipped != nil {
+						checkBundle = flipped
+					}
+				}
+				if !proved && checkBundle != nil {
+					if _, ok := p.enemyBlips.consumeNearestVanishedForSam(checkBundle, parsed.Sam.Team, parsed.Sam, now); ok {
+						proved = true
+					}
+				}
+				if proved {
+					p.lastMatchTeamHint = 3 - parsed.Sam.Team
+					p.lastMatchTeamSrc = teamHintHudConfirmed
+					enemyTeam = parsed.Sam.Team
+					reMatchNeeded = true
+					bundle = checkBundle
+				}
+			}
+
 			isEnemySam := enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam
 			if isEnemySam {
 				sk := p.sysKills[parsed.Sam.Canonical]
@@ -1840,6 +1930,20 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 			}
 
 		case "aew_destroyed":
+			if !skipSpatialAttr && p.lastMatchTeamSrc < teamHintManual && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) && enemyTeam != parsed.Sam.Team {
+				if isLocalPlayerHudActor(parsed.Actor, st.PlayerCraft) {
+					p.lastMatchTeamHint = 3 - parsed.Sam.Team
+					p.lastMatchTeamSrc = teamHintHudConfirmed
+					enemyTeam = parsed.Sam.Team
+					reMatchNeeded = true
+					if hm, ok := p.Matcher.(HintAwareMatcher); ok && st.DetectedID != "" && st.DetectedID != "live_wt" {
+						if flipped := hm.GetBundle(st.DetectedID, !st.DetectedMirror); flipped != nil {
+							bundle = flipped
+						}
+					}
+				}
+			}
+
 			isEnemyAew := enemyTeam == 0 || parsed.Sam.Team == 0 || parsed.Sam.Team == enemyTeam
 			if isEnemyAew {
 				p.aewKillsTotal++
@@ -1890,6 +1994,17 @@ func (p *Poller) ingestHudMsgLocked(resp wtHudMsgResp, bundle *model.NEMapBundle
 					}
 				}
 			}
+
+		case "ship_destroyed", "ship_hit":
+			if !skipSpatialAttr && p.lastMatchTeamSrc < teamHintManual && (parsed.Sam.Team == 1 || parsed.Sam.Team == 2) && enemyTeam != parsed.Sam.Team {
+				if isLocalPlayerHudActor(parsed.Actor, st.PlayerCraft) {
+					p.lastMatchTeamHint = 3 - parsed.Sam.Team
+					p.lastMatchTeamSrc = teamHintHudConfirmed
+					enemyTeam = parsed.Sam.Team
+					reMatchNeeded = true
+				}
+			}
+			continue
 		}
 
 		p.hudFeed = append([]model.LiveHudEvent{ev}, p.hudFeed...)
@@ -1947,6 +2062,110 @@ func (p *Poller) SetManualSamRotation(siteKey, siteLabel string, deltaDeg float6
 		_ = store.SaveCheckpoint(*cp)
 	}
 	return lock, snap
+}
+
+// SetManualMatchOverride locks the active live Nuclear Escalation map variant (mirror + team)
+// when the user explicitly clicks Mirror / BLU / RED / Flip Side in the UI. This keeps backend
+// SPI guidance, SAM liveness, SAM rotation-lock, and iPad sync aligned with the user's chosen side
+// and prevents LiveAutoSync from flipping it back for the rest of the match.
+func (p *Poller) SetManualMatchOverride(mapID string, mirror bool, myTeam int) (model.LiveState, bool) {
+	if myTeam != 1 && myTeam != 2 {
+		return p.Snapshot(), false
+	}
+	now := time.Now()
+	nowMs := now.UnixMilli()
+
+	p.mu.Lock()
+	if !p.latest.InMatch || p.latest.DetectedMode != "nuclear_escalation" {
+		snap := p.latest
+		p.mu.Unlock()
+		return snap, false
+	}
+	if mapID == "" || mapID == "live_wt" {
+		mapID = p.latest.DetectedID
+	}
+	if p.latest.DetectedID != "" && mapID != p.latest.DetectedID {
+		snap := p.latest
+		p.mu.Unlock()
+		return snap, false
+	}
+
+	sideChanged := p.latest.DetectedMirror != mirror || p.latest.DetectedMyTeam != myTeam
+	p.lastMatchTeamHint = myTeam
+	p.lastMatchTeamSrc = teamHintManual
+
+	var bundle *model.NEMapBundle
+	if hm, ok := p.Matcher.(HintAwareMatcher); ok {
+		bundle = hm.GetBundle(mapID, mirror)
+	}
+	label := mapID
+	if bundle != nil && bundle.Label != "" {
+		label = bundle.Label
+	}
+	variant := "Std"
+	if mirror {
+		variant = "Mirror"
+	}
+	teamLbl := "BLUFOR"
+	if myTeam == 1 {
+		teamLbl = "REDFOR"
+	}
+	det := DetectedMatch{
+		MapID:   mapID,
+		Mirror:  mirror,
+		MyTeam:  myTeam,
+		MapName: fmt.Sprintf("%s (%s · %s)", label, variant, teamLbl),
+		Mode:    "nuclear_escalation",
+	}
+	p.confirmedMatch = &det
+	p.lastMatchMapKey = fmt.Sprintf("%s:%v", mapID, mirror)
+
+	if sideChanged {
+		p.hotSams = map[string]model.LiveHotSam{}
+		p.samDamage = map[string]*samDamageRec{}
+		p.aewDamage = map[string]*aewDamageRec{}
+		p.aewKillsTotal = 0
+		p.sysKills = map[string]*sysKillRec{}
+		if p.samRotations != nil {
+			p.samRotations.reset()
+		}
+	}
+
+	enemyTeam := 3 - myTeam
+	p.latest.DetectedID = det.MapID
+	p.latest.DetectedMirror = det.Mirror
+	p.latest.DetectedMyTeam = det.MyTeam
+	p.latest.DetectedMapName = det.MapName
+	p.latest.MatchSignature = fmt.Sprintf("%s:%v:t%d:%.1f:%.1f", det.MapID, det.Mirror, det.MyTeam, p.latest.MapMinKm, p.latest.MapSpanKm)
+	p.latest.HotSams = nil
+	p.latest.SamRotations = nil
+	if bundle != nil {
+		if len(p.latest.Objects) > 0 && p.samRotations != nil {
+			_, _ = p.samRotations.Update(bundle, enemyTeam, p.latest.Objects, nowMs)
+			p.latest.SamRotations = p.samRotations.Snapshot()
+		}
+		p.latest.SamStatuses = buildSamStatuses(bundle, enemyTeam, p.latest.Objects, p.hotSams, p.samDamage, p.sysKills, p.latest.SamRotations, p.hudClockSec)
+		p.latest.AewStatuses = buildAewStatuses(bundle, enemyTeam, p.latest.Objects, p.aewDamage, p.aewKillsTotal)
+		p.latest.SamSystemSummary = buildSamSystemSummary(p.latest.SamStatuses, p.sysKills)
+		if p.latest.SPI != nil {
+			p.latest.SPI = ComputeLiveSPIWithRotations(bundle, myTeam, p.latest.SPI.XKm, p.latest.SPI.ZKm, p.latest.MapMinKm, p.latest.MapSpanKm, p.latest.SamRotations)
+		}
+	}
+	p.latest.UpdatedAt = nowMs
+	snap := p.latest
+	store := p.logStore
+	var cp *ActiveMatchCheckpoint
+	if store != nil && p.sessionID != "" && !p.pendingResumeVerify {
+		c := p.buildCheckpointLocked(nowMs, snap)
+		cp = &c
+		p.lastCheckpointAt = now
+	}
+	p.mu.Unlock()
+
+	if store != nil && cp != nil {
+		_ = store.SaveCheckpoint(*cp)
+	}
+	return snap, true
 }
 
 // FetchMapImage proxies http://127.0.0.1:8111/map.img to w.

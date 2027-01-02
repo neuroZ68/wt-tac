@@ -76,6 +76,16 @@ func NewHandler(ctx *mcp.AppContext, mcpSrv *mcp.Server) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// If the user explicitly flipped Mirror or BLU/RED during an active Nuclear Escalation battle,
+		// lock the backend Poller to their chosen side so SPI, SAM liveness, SAM rotation-lock, and
+		// LiveAutoSync all stay locked on the right side for the rest of the match.
+		if act, _ := body["action"].(string); act == "setMap" && ctx.Live != nil {
+			if userOvr, _ := body["userOverride"].(bool); userOvr {
+				if liveSnap, ok := ctx.Live.SetManualMatchOverride(snap.MapID, snap.Mirror, snap.MyTeam); ok {
+					ctx.Store.Broadcast("live_update", liveSnap)
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, snap)
 	})
 

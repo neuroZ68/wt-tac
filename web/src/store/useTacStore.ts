@@ -803,7 +803,7 @@ export const useTacStore = create<TacStore>((set, get) => ({
       },
     }));
     void get().fetchMapBundle(mapId, nextMirror);
-    void get().dispatch('setMap', { mapId, mirror: nextMirror, myTeam: nextTeam });
+    void get().dispatch('setMap', { mapId, mirror: nextMirror, myTeam: nextTeam, userOverride: true });
     if (get().ui.layers.los) {
       void get().fetchLOS();
     }

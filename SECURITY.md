@@ -13,11 +13,11 @@ Every official release binary on [GitHub Releases](https://github.com/neuroZ68/w
 1. **GitHub Artifact Build Provenance Attestations (SLSA):**
    Verify cryptographically that an installer was built directly by GitHub Actions from `neuroZ68/wt-tac`:
    ```powershell
-   gh attestation verify WT-TAC-Setup-1.4.0-windows-amd64.exe --repo neuroZ68/wt-tac
+   gh attestation verify WT-TAC-Setup-1.4.1-windows-amd64.exe --repo neuroZ68/wt-tac
    ```
 2. **SHA-256 Checksums (`SHA256SUMS.txt`):**
    ```powershell
-   Get-FileHash .\WT-TAC-Setup-1.4.0-windows-amd64.exe -Algorithm SHA256
+   Get-FileHash .\WT-TAC-Setup-1.4.1-windows-amd64.exe -Algorithm SHA256
    ```
    Compare the output against the matching entry in `SHA256SUMS.txt` attached to the GitHub Release.
 3. **In-App Auto-Updater Verification:**

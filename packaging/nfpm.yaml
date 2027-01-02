@@ -1,7 +1,7 @@
 name: wt-tac
 arch: amd64
 platform: linux
-version: 1.4.0
+version: 1.4.1
 release: 1
 section: games
 priority: optional

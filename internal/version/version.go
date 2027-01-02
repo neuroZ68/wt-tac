@@ -4,7 +4,7 @@ import "strings"
 
 var (
 	// Version is the semantic version of this WT-TAC build (overridden via -ldflags in release builds).
-	Version = "1.4.0"
+	Version = "1.4.1"
 	// Commit is the short git commit SHA (optional, injected at build time).
 	Commit = "dev"
 	// BuildDate is the UTC RFC3339 build timestamp (optional, injected at build time).
